@@ -1,18 +1,31 @@
 package models
 
+import "strings"
+
+const (
+	DefaultMaxConcurrent = 5
+	MaxAllowedConcurrent = 50
+)
+
 type AppConfig struct {
 	SchemaVersion      int    `json:"schema_version"`
+	Language           string `json:"language"`
 	LastURL            string `json:"last_url"`
 	DownloadDir        string `json:"download_dir"`
 	FilenameTemplate   string `json:"filename_template"`
 	ProxyEnabled       bool   `json:"proxy_enabled"`
 	Proxy              string `json:"proxy"`
+	ProxyAuthEnabled   bool   `json:"proxy_auth_enabled"`
+	ProxyUsername      string `json:"proxy_username"`
+	ProxyPassword      string `json:"proxy_password"`
 	CookiesEnabled     bool   `json:"cookies_enabled"`
 	CookiesFile        string `json:"cookies_file"`
 	SectionEnabled     bool   `json:"section_enabled"`
 	SectionKeyframeFix bool   `json:"section_keyframe_fix"`
 	SectionStart       string `json:"section_start"`
 	SectionEnd         string `json:"section_end"`
+	SectionTimeUnit    string `json:"section_time_unit"`
+	SectionShowMillis  bool   `json:"section_show_millis"`
 	ImpersonateEnabled bool   `json:"impersonate_enabled"`
 	ImpersonateTarget  string `json:"impersonate_target"`
 	DenoEnabled        bool   `json:"deno_enabled"`
@@ -32,10 +45,13 @@ type AppConfig struct {
 func DefaultConfig() AppConfig {
 	return AppConfig{
 		SchemaVersion:      2,
+		Language:           "ru",
 		DownloadDir:        "Downloads",
 		SectionKeyframeFix: true,
 		SectionStart:       "00:00:00",
 		SectionEnd:         "00:00:00",
+		SectionTimeUnit:    "minutes",
+		SectionShowMillis:  false,
 		DownloadMode:       "video",
 		AudioFormat:        "m4a",
 		FormatMode:         "auto",
@@ -43,13 +59,26 @@ func DefaultConfig() AppConfig {
 		AutoRetry:          true,
 		MaxRestarts:        5,
 		SocketTimeout:      30,
-		MaxConcurrent:      2,
+		MaxConcurrent:      DefaultMaxConcurrent,
 	}
+}
+
+func hasNonZeroHours(value string) bool {
+	parts := strings.Split(strings.TrimSpace(value), ":")
+	if len(parts) != 3 {
+		return false
+	}
+	h := strings.TrimLeft(parts[0], "0")
+	return h != ""
 }
 
 func (c *AppConfig) Normalize() {
 	if c.SchemaVersion == 0 {
 		c.SchemaVersion = 2
+	}
+	c.Language = strings.TrimSpace(strings.ToLower(c.Language))
+	if c.Language == "" {
+		c.Language = "ru"
 	}
 	if c.DownloadDir == "" {
 		c.DownloadDir = "Downloads"
@@ -59,6 +88,15 @@ func (c *AppConfig) Normalize() {
 	}
 	if c.SectionEnd == "" {
 		c.SectionEnd = "00:00:00"
+	}
+	switch c.SectionTimeUnit {
+	case "hours", "minutes", "seconds":
+	default:
+		if hasNonZeroHours(c.SectionStart) || hasNonZeroHours(c.SectionEnd) {
+			c.SectionTimeUnit = "hours"
+		} else {
+			c.SectionTimeUnit = "minutes"
+		}
 	}
 	switch c.DownloadMode {
 	case "video", "video_only", "audio", "manual":
@@ -88,9 +126,9 @@ func (c *AppConfig) Normalize() {
 		c.SocketTimeout = 600
 	}
 	if c.MaxConcurrent < 1 {
-		c.MaxConcurrent = 2
-	} else if c.MaxConcurrent > 8 {
-		c.MaxConcurrent = 8
+		c.MaxConcurrent = DefaultMaxConcurrent
+	} else if c.MaxConcurrent > MaxAllowedConcurrent {
+		c.MaxConcurrent = MaxAllowedConcurrent
 	}
 }
 
@@ -98,6 +136,9 @@ type FormatRequest struct {
 	URL                string `json:"url"`
 	ProxyEnabled       bool   `json:"proxy_enabled"`
 	Proxy              string `json:"proxy"`
+	ProxyAuthEnabled   bool   `json:"proxy_auth_enabled"`
+	ProxyUsername      string `json:"proxy_username"`
+	ProxyPassword      string `json:"proxy_password"`
 	CookiesEnabled     bool   `json:"cookies_enabled"`
 	CookiesFile        string `json:"cookies_file"`
 	ImpersonateEnabled bool   `json:"impersonate_enabled"`
@@ -174,6 +215,34 @@ type HistoryEntry struct {
 	Attempts         []AttemptRecord `json:"attempts"`
 	RequestSnapshot  map[string]any  `json:"request_snapshot"`
 	Incomplete       bool            `json:"incomplete"`
+}
+
+type AvailableResultItem struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	File         string `json:"file"`
+	FileName     string `json:"file_name"`
+	Folder       string `json:"folder"`
+	Size         int64  `json:"size"`
+	Datetime     string `json:"datetime"`
+	Mode         string `json:"mode"`
+	Format       string `json:"format"`
+	URL          string `json:"url"`
+	PreviewType  string `json:"preview_type"`
+	PreviewURL   string `json:"preview_url"`
+	ThumbnailURL string `json:"thumbnail_url"`
+	IsVideo      bool   `json:"is_video"`
+	IsAudio      bool   `json:"is_audio"`
+}
+
+type AvailableResultsResponse struct {
+	Items []AvailableResultItem `json:"items"`
+}
+
+type LocaleInfo struct {
+	Code       string `json:"code"`
+	Name       string `json:"name"`
+	NativeName string `json:"native_name"`
 }
 
 type AccessSummary struct {

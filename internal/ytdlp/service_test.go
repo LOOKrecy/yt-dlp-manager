@@ -38,9 +38,49 @@ func TestRedactArgsAndDiagnostics(t *testing.T) {
 		t.Errorf("url query not redacted: %s", got[4])
 	}
 
-	diag := RedactDiagnosticText("Authorization: Bearer secret123 https://cdn.example/video.mp4?sig=xyz")
-	if strings.Contains(diag, "secret123") || strings.Contains(diag, "sig=xyz") {
+	diag := RedactDiagnosticText("Authorization: Bearer secret123 socks5://alice:s3cr3t@127.0.0.1:1080 https://cdn.example/video.mp4?sig=xyz")
+	if strings.Contains(diag, "secret123") || strings.Contains(diag, "s3cr3t") || strings.Contains(diag, "sig=xyz") {
 		t.Errorf("diagnostic text leaked secrets: %s", diag)
+	}
+}
+
+func TestBuildProxyURLAndTimeParsing(t *testing.T) {
+	gotPlain, err := BuildProxyURL("127.0.0.1:2080", false, "", "")
+	if err != nil || gotPlain != "127.0.0.1:2080" {
+		t.Fatalf("plain proxy mismatch: %q err=%v", gotPlain, err)
+	}
+
+	gotAuth, err := BuildProxyURL("socks5://127.0.0.1:1080", true, "user", "p@ss:1")
+	if err != nil || gotAuth != "socks5://user:p%40ss%3A1@127.0.0.1:1080" {
+		t.Fatalf("auth proxy mismatch: %q err=%v", gotAuth, err)
+	}
+
+	gotNoScheme, err := BuildProxyURL("127.0.0.1:8080", true, "bob", "secret")
+	if err != nil || gotNoScheme != "http://bob:secret@127.0.0.1:8080" {
+		t.Fatalf("auth proxy without scheme mismatch: %q err=%v", gotNoScheme, err)
+	}
+
+	if _, err := BuildProxyURL("socks5://127.0.0.1:1080", true, "", "secret"); err == nil {
+		t.Fatalf("expected error when proxy auth enabled without username")
+	}
+
+	cases := map[string]float64{
+		"00:05:30":     330.0,
+		"05:30":        330.0,
+		"45":           45.0,
+		"01:02:03.250": 3723.25,
+		"00:10.5":      10.5,
+	}
+	for input, want := range cases {
+		sec, err := ParseTimeSeconds(input)
+		if err != nil || sec != want {
+			t.Errorf("ParseTimeSeconds(%q) = %v, %v; want %v", input, sec, err, want)
+		}
+	}
+	for _, bad := range []string{"", "00:60:00", "00:00:60", "00:00:01.1234", "abc"} {
+		if _, err := ParseTimeSeconds(bad); err == nil {
+			t.Errorf("expected error for invalid time %q", bad)
+		}
 	}
 }
 

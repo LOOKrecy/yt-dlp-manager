@@ -185,6 +185,84 @@ func copyFloatPtr(p *float64) *float64 {
 	return &v
 }
 
+type slotLimiter struct {
+	mu      sync.Mutex
+	limit   int
+	running int
+	waiters []chan struct{}
+}
+
+func newSlotLimiter(limit int) *slotLimiter {
+	if limit < 1 {
+		limit = models.DefaultMaxConcurrent
+	}
+	return &slotLimiter{limit: limit}
+}
+
+func (l *slotLimiter) setLimit(limit int) {
+	if limit < 1 {
+		limit = 1
+	} else if limit > models.MaxAllowedConcurrent {
+		limit = models.MaxAllowedConcurrent
+	}
+	l.mu.Lock()
+	l.limit = limit
+	l.wakeLocked()
+	l.mu.Unlock()
+}
+
+func (l *slotLimiter) wakeLocked() {
+	for l.running < l.limit && len(l.waiters) > 0 {
+		ch := l.waiters[0]
+		l.waiters = l.waiters[1:]
+		l.running++
+		close(ch)
+	}
+}
+
+func (l *slotLimiter) acquire(cancelCh <-chan struct{}) bool {
+	l.mu.Lock()
+	if l.running < l.limit {
+		l.running++
+		l.mu.Unlock()
+		return true
+	}
+	ch := make(chan struct{})
+	l.waiters = append(l.waiters, ch)
+	l.mu.Unlock()
+
+	select {
+	case <-ch:
+		return true
+	case <-cancelCh:
+		l.mu.Lock()
+		removed := false
+		for i, w := range l.waiters {
+			if w == ch {
+				l.waiters = append(l.waiters[:i], l.waiters[i+1:]...)
+				removed = true
+				break
+			}
+		}
+		if !removed {
+			// Slot was already granted concurrently before cancellation won select.
+			l.running--
+			l.wakeLocked()
+		}
+		l.mu.Unlock()
+		return false
+	}
+}
+
+func (l *slotLimiter) release() {
+	l.mu.Lock()
+	if l.running > 0 {
+		l.running--
+	}
+	l.wakeLocked()
+	l.mu.Unlock()
+}
+
 type EventSink func(eventType string, payload map[string]any)
 
 type ProcessManager struct {
@@ -193,7 +271,7 @@ type ProcessManager struct {
 	jobs          map[string]*DownloadJob
 	reserved      map[string]jobLease
 	partialOwners map[string]string
-	slots         chan struct{}
+	limiter       *slotLimiter
 	revision      int64
 	sink          EventSink
 }
@@ -203,7 +281,7 @@ func NewProcessManager() *ProcessManager {
 		jobs:          make(map[string]*DownloadJob),
 		reserved:      make(map[string]jobLease),
 		partialOwners: make(map[string]string),
-		slots:         make(chan struct{}, 2),
+		limiter:       newSlotLimiter(models.DefaultMaxConcurrent),
 	}
 	pm.loadJobs()
 	return pm
@@ -216,19 +294,7 @@ func (pm *ProcessManager) SetEventSink(sink EventSink) {
 }
 
 func (pm *ProcessManager) Configure(maximum int) {
-	if maximum < 1 {
-		maximum = 1
-	} else if maximum > 8 {
-		maximum = 8
-	}
-	pm.mu.Lock()
-	defer pm.mu.Unlock()
-	for _, j := range pm.jobs {
-		if j.workerActive || activeStatuses[j.status] {
-			return
-		}
-	}
-	pm.slots = make(chan struct{}, maximum)
+	pm.limiter.setLimit(maximum)
 }
 
 func nowISO() string {
@@ -687,17 +753,14 @@ func (pm *ProcessManager) worker(job *DownloadJob, runID string) {
 	}()
 
 	pm.mu.Lock()
-	slots := pm.slots
 	cancelCh := job.cancelCh
 	pm.mu.Unlock()
 
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-cancelCh:
+	if !pm.limiter.acquire(cancelCh) {
 		pm.finish(job, "stopped", "Остановлено до запуска", "")
 		return
 	}
+	defer pm.limiter.release()
 
 	pm.workerBody(job)
 }

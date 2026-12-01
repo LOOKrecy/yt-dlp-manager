@@ -14,19 +14,29 @@ func TestStoreConfigHistoryAndCorruptBackup(t *testing.T) {
 	paths.SetRootForTest(tmp)
 
 	cfg := LoadConfig()
-	if cfg.DownloadDir != "Downloads" || cfg.MaxConcurrent != 2 {
+	if cfg.DownloadDir != "Downloads" || cfg.MaxConcurrent != 5 || cfg.Language != "ru" || cfg.SectionTimeUnit != "minutes" {
 		t.Fatalf("unexpected default config: %+v", cfg)
 	}
 
 	cfg.LastURL = "https://example.com/test"
+	cfg.Language = "en"
 	cfg.ProxyEnabled = true
 	cfg.Proxy = "127.0.0.1:2080"
+	cfg.ProxyAuthEnabled = true
+	cfg.ProxyUsername = "alice"
+	cfg.ProxyPassword = "p@ss:word"
+	cfg.SectionTimeUnit = "hours"
+	cfg.SectionShowMillis = true
+	cfg.MaxConcurrent = 20
 	if err := SaveConfig(cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
 
 	reloaded := LoadConfig()
-	if reloaded.LastURL != "https://example.com/test" || !reloaded.ProxyEnabled {
+	if reloaded.LastURL != "https://example.com/test" || !reloaded.ProxyEnabled || !reloaded.ProxyAuthEnabled ||
+		reloaded.ProxyUsername != "alice" || reloaded.ProxyPassword != "p@ss:word" ||
+		reloaded.Language != "en" || reloaded.SectionTimeUnit != "hours" || !reloaded.SectionShowMillis ||
+		reloaded.MaxConcurrent != 20 {
 		t.Fatalf("reloaded config mismatch: %+v", reloaded)
 	}
 
@@ -48,7 +58,7 @@ func TestStoreConfigHistoryAndCorruptBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	fallback := LoadConfig()
-	if fallback.DownloadDir != "Downloads" {
+	if fallback.DownloadDir != "Downloads" || fallback.MaxConcurrent != 5 {
 		t.Fatalf("expected fallback config after corruption, got %+v", fallback)
 	}
 	matches, _ := filepath.Glob(filepath.Join(paths.DataDir(), "config.json.corrupt-*"))

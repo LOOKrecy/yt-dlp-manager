@@ -67,6 +67,7 @@ func FileExists(p string) bool {
 func BinDir() string       { return filepath.Join(ProjectRoot(), "bin") }
 func DownloadsDir() string { return filepath.Join(ProjectRoot(), "Downloads") }
 func DataDir() string      { return filepath.Join(ProjectRoot(), "data") }
+func ThumbsDir() string    { return filepath.Join(DataDir(), "thumbs") }
 func LogsDir() string      { return filepath.Join(ProjectRoot(), "logs") }
 func ConfigPath() string   { return filepath.Join(DataDir(), "config.json") }
 func HistoryPath() string  { return filepath.Join(DataDir(), "history.json") }

@@ -6,6 +6,14 @@
   "frontend:install": "",
   "frontend:build": "",
   "author": {
-    "name": "Local yt-dlp Manager"
+    "name": "LOOKrecy",
+    "email": ""
+  },
+  "info": {
+    "companyName": "LOOKrecy",
+    "productName": "Local yt-dlp Manager",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright © 2026 LOOKrecy",
+    "comments": "Native Windows desktop GUI for yt-dlp.exe built with Go and Wails v2"
   }
 }

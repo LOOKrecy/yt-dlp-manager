@@ -1,14 +1,10 @@
-.env
-.venv/
-venv/
-__pycache__/
-*.py[cod]
 build/bin/
 yt-dlp-manager.exe
-*.syso
+yt-dlp-manager.exe~
 data/config.json
 data/history.json
 data/jobs.json
+data/thumbs/
 data/*.corrupt-*
 logs/*.log
 Downloads/*

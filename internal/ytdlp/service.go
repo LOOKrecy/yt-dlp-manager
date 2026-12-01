@@ -48,6 +48,7 @@ var (
 		"--max-downloads":     true,
 	}
 	sensitiveFlagRe  = regexp.MustCompile(`(?i)(--(?:proxy|cookies?|add-header|username|password|video-password))(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)`)
+	urlCredsRe       = regexp.MustCompile(`(?i)(://)[^/\s:@]+:[^/\s@]*@`)
 	urlQueryRe       = regexp.MustCompile(`(?i)(https?://[^\s?#]+)\?[^\s]+`)
 	headerSecretRe   = regexp.MustCompile(`(?i)(authorization|cookie|token|api[_-]?key)(\s*[:=]\s*)(?:(?:bearer|basic)\s+)?[^\s,;]+`)
 	explicitFormatRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:\+[A-Za-z0-9_.-]+)?$`)
@@ -97,6 +98,7 @@ func RedactArgs(args []string) []string {
 
 func RedactDiagnosticText(text string) string {
 	redacted := sensitiveFlagRe.ReplaceAllString(text, "${1}=***")
+	redacted = urlCredsRe.ReplaceAllString(redacted, "${1}***:***@")
 	redacted = urlQueryRe.ReplaceAllString(redacted, "${1}?…")
 	redacted = headerSecretRe.ReplaceAllString(redacted, "${1}${2}***")
 	return redacted
@@ -188,6 +190,9 @@ type accessConfig struct {
 	URL                string
 	ProxyEnabled       bool
 	Proxy              string
+	ProxyAuthEnabled   bool
+	ProxyUsername      string
+	ProxyPassword      string
 	CookiesEnabled     bool
 	CookiesFile        string
 	ImpersonateEnabled bool
@@ -195,12 +200,38 @@ type accessConfig struct {
 	DenoEnabled        bool
 }
 
+func BuildProxyURL(rawProxy string, authEnabled bool, username, password string) (string, error) {
+	trimmed := strings.TrimSpace(rawProxy)
+	if trimmed == "" {
+		return "", errors.New("Proxy включён, но строка proxy пустая")
+	}
+	if !authEnabled {
+		return trimmed, nil
+	}
+	user := strings.TrimSpace(username)
+	if user == "" {
+		return "", errors.New("Авторизация proxy включена, но имя пользователя не указано")
+	}
+	candidate := trimmed
+	if !strings.Contains(candidate, "://") {
+		candidate = "http://" + candidate
+	}
+	parsed, err := url.Parse(candidate)
+	if err != nil || parsed.Host == "" {
+		return "", errors.New("Некорректный адрес proxy для авторизации")
+	}
+	parsed.User = url.UserPassword(user, password)
+	return parsed.String(), nil
+}
+
 func validateAccess(ac accessConfig) error {
 	if strings.TrimSpace(ac.URL) == "" {
 		return errors.New("URL не указан")
 	}
-	if ac.ProxyEnabled && strings.TrimSpace(ac.Proxy) == "" {
-		return errors.New("Proxy включён, но строка proxy пустая")
+	if ac.ProxyEnabled {
+		if _, err := BuildProxyURL(ac.Proxy, ac.ProxyAuthEnabled, ac.ProxyUsername, ac.ProxyPassword); err != nil {
+			return err
+		}
 	}
 	if ac.CookiesEnabled {
 		if strings.TrimSpace(ac.CookiesFile) == "" {
@@ -224,7 +255,11 @@ func appendAccessArgs(args []string, ac accessConfig) []string {
 		}
 	}
 	if ac.ProxyEnabled {
-		args = append(args, "--proxy", strings.TrimSpace(ac.Proxy))
+		proxyVal, err := BuildProxyURL(ac.Proxy, ac.ProxyAuthEnabled, ac.ProxyUsername, ac.ProxyPassword)
+		if err != nil {
+			proxyVal = strings.TrimSpace(ac.Proxy)
+		}
+		args = append(args, "--proxy", proxyVal)
 	}
 	if ac.CookiesEnabled {
 		args = append(args, "--cookies", paths.ResolveUserPath(ac.CookiesFile, ""))
@@ -250,26 +285,68 @@ func appendDownloadModeArgs(args []string, req models.DownloadRequest) []string 
 
 func appendSectionArgs(args []string, req models.DownloadRequest) []string {
 	if req.SectionEnabled {
-		args = append(args, "--download-sections", fmt.Sprintf("*%s-%s", req.SectionStart, req.SectionEnd))
+		args = append(args, "--download-sections", fmt.Sprintf("*%s-%s", strings.TrimSpace(req.SectionStart), strings.TrimSpace(req.SectionEnd)))
 	}
 	return args
 }
 
-func ParseTime(value string) (int, error) {
-	parts := strings.Split(strings.TrimSpace(value), ":")
-	if len(parts) != 3 {
-		return 0, errors.New("Время должно быть в формате HH:MM:SS")
+func ParseTimeSeconds(value string) (float64, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return 0, errors.New("Время не указано")
 	}
-	hours, err1 := strconv.Atoi(parts[0])
-	minutes, err2 := strconv.Atoi(parts[1])
-	seconds, err3 := strconv.Atoi(parts[2])
+	mainPart := trimmed
+	fracSeconds := 0.0
+	if dotIdx := strings.IndexByte(trimmed, '.'); dotIdx >= 0 {
+		mainPart = trimmed[:dotIdx]
+		fracStr := trimmed[dotIdx+1:]
+		if fracStr == "" || len(fracStr) > 3 {
+			return 0, errors.New("Миллисекунды должны содержать от 1 до 3 цифр")
+		}
+		for _, r := range fracStr {
+			if r < '0' || r > '9' {
+				return 0, errors.New("Время должно содержать только числа")
+			}
+		}
+		padded := fracStr + strings.Repeat("0", 3-len(fracStr))
+		ms, err := strconv.Atoi(padded)
+		if err != nil || ms < 0 || ms > 999 {
+			return 0, errors.New("Некорректные миллисекунды фрагмента")
+		}
+		fracSeconds = float64(ms) / 1000.0
+	}
+
+	parts := strings.Split(mainPart, ":")
+	var hours, minutes, seconds int
+	var err1, err2, err3 error
+	switch len(parts) {
+	case 1:
+		seconds, err3 = strconv.Atoi(parts[0])
+	case 2:
+		minutes, err2 = strconv.Atoi(parts[0])
+		seconds, err3 = strconv.Atoi(parts[1])
+	case 3:
+		hours, err1 = strconv.Atoi(parts[0])
+		minutes, err2 = strconv.Atoi(parts[1])
+		seconds, err3 = strconv.Atoi(parts[2])
+	default:
+		return 0, errors.New("Время должно быть в формате HH:MM:SS[.mmm], MM:SS[.mmm] или SS[.mmm]")
+	}
 	if err1 != nil || err2 != nil || err3 != nil {
 		return 0, errors.New("Время должно содержать только числа")
 	}
 	if hours < 0 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59 {
 		return 0, errors.New("Некорректное время фрагмента")
 	}
-	return hours*3600 + minutes*60 + seconds, nil
+	return float64(hours*3600+minutes*60+seconds) + fracSeconds, nil
+}
+
+func ParseTime(value string) (int, error) {
+	secs, err := ParseTimeSeconds(value)
+	if err != nil {
+		return 0, err
+	}
+	return int(secs), nil
 }
 
 func ValidateDownloadRequest(req models.DownloadRequest) error {
@@ -277,6 +354,9 @@ func ValidateDownloadRequest(req models.DownloadRequest) error {
 		URL:                req.URL,
 		ProxyEnabled:       req.ProxyEnabled,
 		Proxy:              req.Proxy,
+		ProxyAuthEnabled:   req.ProxyAuthEnabled,
+		ProxyUsername:      req.ProxyUsername,
+		ProxyPassword:      req.ProxyPassword,
 		CookiesEnabled:     req.CookiesEnabled,
 		CookiesFile:        req.CookiesFile,
 		ImpersonateEnabled: req.ImpersonateEnabled,
@@ -293,11 +373,11 @@ func ValidateDownloadRequest(req models.DownloadRequest) error {
 		if !paths.FileExists(paths.FfmpegPath()) {
 			return errors.New("ffmpeg.exe не найден: он нужен для загрузки фрагментов")
 		}
-		start, err := ParseTime(req.SectionStart)
+		start, err := ParseTimeSeconds(req.SectionStart)
 		if err != nil {
 			return err
 		}
-		end, err := ParseTime(req.SectionEnd)
+		end, err := ParseTimeSeconds(req.SectionEnd)
 		if err != nil {
 			return err
 		}
@@ -322,6 +402,9 @@ func BuildFormatCommand(req models.FormatRequest) ([]string, error) {
 		URL:                req.URL,
 		ProxyEnabled:       req.ProxyEnabled,
 		Proxy:              req.Proxy,
+		ProxyAuthEnabled:   req.ProxyAuthEnabled,
+		ProxyUsername:      req.ProxyUsername,
+		ProxyPassword:      req.ProxyPassword,
 		CookiesEnabled:     req.CookiesEnabled,
 		CookiesFile:        req.CookiesFile,
 		ImpersonateEnabled: req.ImpersonateEnabled,
@@ -365,6 +448,9 @@ func BuildOutputProbeCommand(req models.DownloadRequest) ([]string, error) {
 		URL:                req.URL,
 		ProxyEnabled:       req.ProxyEnabled,
 		Proxy:              req.Proxy,
+		ProxyAuthEnabled:   req.ProxyAuthEnabled,
+		ProxyUsername:      req.ProxyUsername,
+		ProxyPassword:      req.ProxyPassword,
 		CookiesEnabled:     req.CookiesEnabled,
 		CookiesFile:        req.CookiesFile,
 		ImpersonateEnabled: req.ImpersonateEnabled,
@@ -425,6 +511,9 @@ func BuildDownloadCommand(req models.DownloadRequest, attempt int, outputTemplat
 		URL:                req.URL,
 		ProxyEnabled:       req.ProxyEnabled,
 		Proxy:              req.Proxy,
+		ProxyAuthEnabled:   req.ProxyAuthEnabled,
+		ProxyUsername:      req.ProxyUsername,
+		ProxyPassword:      req.ProxyPassword,
 		CookiesEnabled:     req.CookiesEnabled,
 		CookiesFile:        req.CookiesFile,
 		ImpersonateEnabled: req.ImpersonateEnabled,
@@ -760,6 +849,9 @@ func CompatibleRequests(oldReq, newReq models.DownloadRequest) bool {
 		oldReq.FormatMode == newReq.FormatMode &&
 		oldReq.ProxyEnabled == newReq.ProxyEnabled &&
 		oldReq.Proxy == newReq.Proxy &&
+		oldReq.ProxyAuthEnabled == newReq.ProxyAuthEnabled &&
+		oldReq.ProxyUsername == newReq.ProxyUsername &&
+		oldReq.ProxyPassword == newReq.ProxyPassword &&
 		oldReq.CookiesEnabled == newReq.CookiesEnabled &&
 		oldReq.CookiesFile == newReq.CookiesFile &&
 		oldReq.SectionEnabled == newReq.SectionEnabled &&

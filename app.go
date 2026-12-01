@@ -1,13 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -49,6 +55,12 @@ func (a *App) shutdown(ctx context.Context) {
 	a.manager.Shutdown()
 }
 
+func (a *App) emitEvent(eventType string, payload map[string]any) {
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, eventType, payload)
+	}
+}
+
 func (a *App) GetConfig() models.ConfigResponse {
 	return models.ConfigResponse{
 		Config:  store.LoadConfig(),
@@ -66,6 +78,72 @@ func (a *App) SaveConfig(cfg models.AppConfig) (models.ConfigResponse, error) {
 		Config:  cfg,
 		Notices: store.Notices(),
 	}, nil
+}
+
+func (a *App) GetAvailableLocales() []models.LocaleInfo {
+	entries, err := fs.ReadDir(embeddedAssets, "frontend/locales")
+	if err != nil {
+		return []models.LocaleInfo{{Code: "ru", Name: "Russian", NativeName: "Русский"}}
+	}
+
+	type localeMetaEnvelope struct {
+		Meta struct {
+			Code       string `json:"code"`
+			Name       string `json:"name"`
+			NativeName string `json:"native_name"`
+		} `json:"_meta"`
+	}
+
+	locales := make([]models.LocaleInfo, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+			continue
+		}
+		raw, readErr := fs.ReadFile(embeddedAssets, "frontend/locales/"+entry.Name())
+		if readErr != nil {
+			continue
+		}
+		var env localeMetaEnvelope
+		if jsonErr := json.Unmarshal(raw, &env); jsonErr != nil {
+			continue
+		}
+		code := strings.TrimSpace(strings.ToLower(env.Meta.Code))
+		if code == "" {
+			code = strings.TrimSuffix(strings.ToLower(entry.Name()), ".json")
+		}
+		name := strings.TrimSpace(env.Meta.Name)
+		if name == "" {
+			name = strings.ToUpper(code)
+		}
+		nativeName := strings.TrimSpace(env.Meta.NativeName)
+		if nativeName == "" {
+			nativeName = name
+		}
+		locales = append(locales, models.LocaleInfo{
+			Code:       code,
+			Name:       name,
+			NativeName: nativeName,
+		})
+	}
+
+	sort.Slice(locales, func(i, j int) bool {
+		priority := func(code string) int {
+			switch code {
+			case "ru":
+				return 0
+			case "en":
+				return 1
+			default:
+				return 2
+			}
+		}
+		pi, pj := priority(locales[i].Code), priority(locales[j].Code)
+		if pi != pj {
+			return pi < pj
+		}
+		return locales[i].Code < locales[j].Code
+	})
+	return locales
 }
 
 func (a *App) GetEnvironment(includeVersions bool) map[string]any {
@@ -321,6 +399,71 @@ func (a *App) GetHistory() models.HistoryResponse {
 	return models.HistoryResponse{History: store.LoadHistory()}
 }
 
+func (a *App) GetAvailableResults() models.AvailableResultsResponse {
+	history := store.LoadHistory()
+	items := make([]models.AvailableResultItem, 0, len(history))
+	seen := make(map[string]bool)
+
+	for _, entry := range history {
+		if entry.Status != "success" || strings.TrimSpace(entry.OutputFile) == "" {
+			continue
+		}
+		resolved := paths.ResolveUserPath(entry.OutputFile, "")
+		stat, err := os.Stat(resolved)
+		if err != nil || stat.IsDir() {
+			continue
+		}
+		pathKey := paths.WindowsPathKey(resolved)
+		if seen[pathKey] {
+			continue
+		}
+		seen[pathKey] = true
+
+		ext := strings.ToLower(filepath.Ext(resolved))
+		previewType := ""
+		isVideo := videoExts[ext]
+		isAudio := audioExts[ext]
+		if playableVideoExts[ext] {
+			previewType = "video"
+		} else if isAudio {
+			previewType = "audio"
+		} else if isVideo {
+			previewType = "video"
+		}
+
+		thumbURL := ""
+		if isVideo {
+			thumbURL = "/api/thumb?path=" + url.QueryEscape(resolved)
+		}
+
+		fileName := filepath.Base(resolved)
+		title := strings.TrimSpace(entry.Title)
+		if title == "" {
+			title = ytdlp.TemplateNameFromPath(resolved)
+		}
+
+		items = append(items, models.AvailableResultItem{
+			ID:           entry.ID,
+			Title:        title,
+			File:         resolved,
+			FileName:     fileName,
+			Folder:       filepath.Dir(resolved),
+			Size:         stat.Size(),
+			Datetime:     entry.Datetime,
+			Mode:         entry.Mode,
+			Format:       entry.Format,
+			URL:          entry.URL,
+			PreviewType:  previewType,
+			PreviewURL:   "/api/media?path=" + url.QueryEscape(resolved),
+			ThumbnailURL: thumbURL,
+			IsVideo:      isVideo,
+			IsAudio:      isAudio,
+		})
+	}
+
+	return models.AvailableResultsResponse{Items: items}
+}
+
 func (a *App) ClearHistory() models.ActionResponse {
 	_ = store.ClearHistory()
 	return models.ActionResponse{Success: true}
@@ -352,8 +495,12 @@ func (a *App) SelectDownloadDir(current string) (string, error) {
 	if info, err := os.Stat(startDir); err != nil || !info.IsDir() {
 		startDir = paths.ProjectRoot()
 	}
+	title := "Выберите папку сохранения"
+	if store.LoadConfig().Language == "en" {
+		title = "Select download folder"
+	}
 	selected, err := wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title:            "Выберите папку сохранения",
+		Title:            title,
 		DefaultDirectory: startDir,
 	})
 	if err != nil || strings.TrimSpace(selected) == "" {
@@ -373,12 +520,19 @@ func (a *App) SelectCookiesFile(current string) (string, error) {
 			startDir = candidate
 		}
 	}
+	cfg := store.LoadConfig()
+	title := "Выберите cookies-файл"
+	allFilesLabel := "Все файлы (*.*)"
+	if cfg.Language == "en" {
+		title = "Select cookies file"
+		allFilesLabel = "All files (*.*)"
+	}
 	selected, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title:            "Выберите cookies-файл",
+		Title:            title,
 		DefaultDirectory: startDir,
 		Filters: []wailsRuntime.FileFilter{
 			{DisplayName: "Cookies (*.txt)", Pattern: "*.txt"},
-			{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+			{DisplayName: allFilesLabel, Pattern: "*.*"},
 		},
 	})
 	if err != nil || strings.TrimSpace(selected) == "" {
@@ -396,6 +550,27 @@ func (a *App) OpenExternalURL(rawURL string) error {
 		wailsRuntime.BrowserOpenURL(a.ctx, trimmed)
 	}
 	return nil
+}
+
+func splitToolLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	for i := 0; i < len(data); i++ {
+		if data[i] == '\n' {
+			return i + 1, bytes.TrimRight(data[:i], "\r"), nil
+		}
+		if data[i] == '\r' {
+			if i+1 < len(data) && data[i+1] == '\n' {
+				return i + 2, data[:i], nil
+			}
+			return i + 1, data[:i], nil
+		}
+	}
+	if atEOF {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
 
 func (a *App) RunTool(action string) (models.ToolResponse, error) {
@@ -431,13 +606,63 @@ func (a *App) RunTool(action string) (models.ToolResponse, error) {
 		return models.ToolResponse{}, fmt.Errorf("Инструмент не найден: %s", command[0])
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	quotedCmd := ytdlp.QuoteCommand(command)
+	a.emitEvent("tool_log", map[string]any{
+		"stage":   "start",
+		"action":  action,
+		"command": quotedCmd,
+	})
+	a.manager.Emit("log", "Команда инструмента: "+quotedCmd, "", nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
 	cmd := procutil.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = paths.ProjectRoot()
-	outBytes, runErr := cmd.CombinedOutput()
-	output := procutil.DecodeProcessOutput(outBytes)
+
+	pr, pw := io.Pipe()
+	cmd.Stdout = pw
+	cmd.Stderr = pw
+
+	if startErr := cmd.Start(); startErr != nil {
+		_ = pw.Close()
+		_ = pr.Close()
+		a.emitEvent("tool_log", map[string]any{
+			"stage":       "done",
+			"action":      action,
+			"success":     false,
+			"return_code": 127,
+		})
+		return models.ToolResponse{}, startErr
+	}
+
+	var outputLines []string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		scanner := bufio.NewScanner(pr)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		scanner.Split(splitToolLines)
+		for scanner.Scan() {
+			line := procutil.DecodeProcessOutput(scanner.Bytes())
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			outputLines = append(outputLines, line)
+			a.emitEvent("tool_log", map[string]any{
+				"stage":  "line",
+				"action": action,
+				"line":   line,
+			})
+			a.manager.Emit("log", line, "", nil)
+		}
+	}()
+
+	runErr := cmd.Wait()
+	_ = pw.Close()
+	<-done
+	_ = pr.Close()
+
 	code := 0
 	if runErr != nil {
 		code = exitCode(runErr)
@@ -451,21 +676,28 @@ func (a *App) RunTool(action string) (models.ToolResponse, error) {
 		cmpOut, _ := cmpCmd.Output()
 		count := strings.TrimSpace(procutil.DecodeProcessOutput(cmpOut))
 		if count == "" {
-			count = "не удалось определить"
+			count = "?"
 		}
-		output = "Доступно новых коммитов: " + count
+		summaryLine := "HEAD..@{upstream}: " + count
+		outputLines = append(outputLines, summaryLine)
+		a.emitEvent("tool_log", map[string]any{
+			"stage":  "line",
+			"action": action,
+			"line":   summaryLine,
+		})
+		a.manager.Emit("log", summaryLine, "", nil)
 	}
 
-	a.manager.Emit("log", "Команда инструмента: "+ytdlp.QuoteCommand(command), "", nil)
-	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) != "" {
-			a.manager.Emit("log", strings.TrimRight(line, "\r"), "", nil)
-		}
-	}
+	a.emitEvent("tool_log", map[string]any{
+		"stage":       "done",
+		"action":      action,
+		"success":     code == 0,
+		"return_code": code,
+	})
 
 	return models.ToolResponse{
 		Success:    code == 0,
-		Output:     output,
+		Output:     strings.Join(outputLines, "\n"),
 		ReturnCode: code,
 	}, nil
 }

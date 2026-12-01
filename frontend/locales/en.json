@@ -1,0 +1,460 @@
+{
+  "_meta": {
+    "code": "en",
+    "name": "English",
+    "native_name": "English"
+  },
+  "app": {
+    "title": "Local yt-dlp Manager",
+    "subtitle": "Native desktop GUI for yt-dlp.exe",
+    "language_aria": "Interface language",
+    "active_jobs_none": "No active jobs",
+    "active_jobs_count": "Active jobs: {count}",
+    "active_jobs_overflow": "+{count}",
+    "active_jobs_hint": "Click to open the Downloads tab",
+    "close": "Close",
+    "close_message": "Close notification",
+    "show_result": "Show result",
+    "help_more": "More in Help →",
+    "help_aria": "Show tooltip"
+  },
+  "tabs": {
+    "nav_aria": "Sections",
+    "home": "Home",
+    "downloads": "Downloads",
+    "result": "Results",
+    "history": "History",
+    "settings": "Settings",
+    "help": "Help"
+  },
+  "home": {
+    "url_label": "URL",
+    "url_placeholder": "https://example.com/video",
+    "mode_title": "Download Mode",
+    "mode_video": "Video + Audio",
+    "mode_video_only": "Video only",
+    "mode_audio": "Audio only",
+    "mode_manual": "Manual selection",
+    "audio_format": "Audio format",
+    "format_expr": "Format (-f)",
+    "format_placeholder": "137+140 or bestvideo+bestaudio/best",
+    "choose_cached": "From list",
+    "request_formats": "Fetch formats",
+    "estimate_size": "Estimate size",
+    "estimated_size_prefix": "Size:",
+    "estimated_size_none": "not estimated",
+    "output_title": "Output File",
+    "download_dir": "Download folder",
+    "browse": "Browse…",
+    "filename_label": "File name (optional)",
+    "filename_placeholder": "Defaults to video title",
+    "resume_downloads": "Resume unfinished downloads",
+    "access_title": "Access & Network",
+    "proxy_enabled": "Use proxy",
+    "proxy_placeholder": "socks5://127.0.0.1:1080",
+    "proxy_auth_enabled": "Authentication",
+    "proxy_username": "Username",
+    "proxy_username_placeholder": "Proxy username",
+    "proxy_password": "Password",
+    "proxy_password_placeholder": "Proxy password",
+    "toggle_password": "Show or hide password",
+    "cookies_enabled": "Use cookies file",
+    "cookies_placeholder": "C:\\path\\cookies.txt",
+    "impersonate_enabled": "Impersonate",
+    "impersonate_select": "Select target",
+    "deno_enabled": "Use Deno (JS runtime)",
+    "section_title": "Fragment & Extra Args",
+    "section_enabled": "Download fragment only",
+    "section_keyframe_fix": "Trim start to first I-frame",
+    "section_unit_label": "Range:",
+    "unit_hours": "H:M:S",
+    "unit_minutes": "M:S",
+    "unit_seconds": "S",
+    "unit_millis": ".000",
+    "section_start": "Start",
+    "section_end": "End",
+    "extra_args": "Extra yt-dlp arguments",
+    "extra_args_placeholder": "--write-thumbnail --embed-subs",
+    "recovery_title": "Recovery & Network",
+    "auto_retry": "Auto-retry transient errors",
+    "max_restarts": "Max restarts",
+    "socket_timeout": "Socket timeout, s",
+    "http_chunk_size": "HTTP chunk size",
+    "http_chunk_placeholder": "e.g. 5M (empty = off)",
+    "chunk_note": "Chunk size does not work for all protocols and requires HTTP Range support. Byte-level resume is not guaranteed for DASH/HLS or clipped sections.",
+    "save_config": "Save",
+    "download": "Download",
+    "stop_all": "Stop all",
+    "show_result": "Latest result"
+  },
+  "jobs": {
+    "title": "Downloads",
+    "empty": "No downloads yet.",
+    "command_label": "Command for selected attempt",
+    "log_not_selected": "No job selected for log inspection.",
+    "log_meta": "{name} · attempt {attempt} · last message: {last}",
+    "log_meta_none": "none",
+    "copy_command": "Copy command",
+    "copy_log": "Copy log",
+    "clear_log": "Clear logs",
+    "stop": "Stop",
+    "continue": "Resume",
+    "retry_now": "Retry",
+    "log": "Log",
+    "attempt_label": "attempt {current}/{total}",
+    "retry_scheduled": "Retry at: {time} · attempt {current} of {total}",
+    "size_unknown": "size unknown",
+    "speed_suffix": "/s"
+  },
+  "results": {
+    "title": "Available Results",
+    "refresh": "Refresh",
+    "count": "Files: {count}",
+    "empty": "No available downloaded files found. Deleted or moved files are automatically hidden.",
+    "play": "Play",
+    "open_file": "Open",
+    "open_folder": "Folder",
+    "preview_hint": "Click a thumbnail or title to open the built-in player (volume is remembered).",
+    "no_preview": "Built-in preview is unavailable for this format. Use the Open button instead.",
+    "field_file": "File",
+    "field_folder": "Folder",
+    "field_size": "Size",
+    "field_date": "Date",
+    "field_format": "Mode / Format",
+    "audio_badge": "Audio",
+    "video_badge": "Video"
+  },
+  "history": {
+    "title": "Download History",
+    "clear": "Clear history",
+    "col_date": "Date",
+    "col_url": "URL",
+    "col_file": "File",
+    "col_mode": "Mode",
+    "col_format": "Format",
+    "col_status": "Status",
+    "col_actions": "Actions",
+    "repeat": "Repeat",
+    "empty": "History is empty."
+  },
+  "settings": {
+    "app_title": "Application Settings",
+    "language_label": "Interface language",
+    "language_note": "Add new languages simply by placing a JSON dictionary in frontend/locales/.",
+    "max_concurrent_label": "Concurrent download jobs",
+    "max_concurrent_default_note": "Default: 5. Recommended range: 1–15.",
+    "max_concurrent_warning": "Warning: setting more than 15 concurrent downloads will significantly slow down download speed, and not all active jobs will fit on the compact progress scale in the header (maximum 15 bars at 1 px each).",
+    "save_settings": "Save settings",
+    "env_title": "Environment",
+    "refresh_env": "Refresh status",
+    "env_ok": "OK",
+    "env_missing": "Missing",
+    "env_optional": "optional",
+    "download_page": "Download page",
+    "download_links_prefix": "Download links:",
+    "tools_title": "Tools & Updates",
+    "tool_ytdlp_ver": "yt-dlp version",
+    "tool_ffmpeg_ver": "ffmpeg version",
+    "tool_deno_ver": "Deno version",
+    "tool_ytdlp_update": "Update yt-dlp",
+    "tool_project_check": "Check manager update",
+    "tool_project_update": "Update manager (git pull)",
+    "tool_idle": "Select a tool action to run.",
+    "tool_running": "Running: {name}…",
+    "tool_done_ok": "Completed successfully: {name}",
+    "tool_done_err": "Failed (exit code {code}): {name}",
+    "tool_starting_line": "> Running: {cmd}",
+    "tool_waiting_line": "> Waiting for process output…"
+  },
+  "modals": {
+    "formats_title": "Available Formats",
+    "formats_loading": "Fetching available formats…",
+    "formats_hint": "Select video and audio in any order, or choose a single muxed stream. For unknown stream types, assign a role explicitly.",
+    "picked_video": "Video / muxed:",
+    "picked_audio": "Audio:",
+    "col_type": "Type",
+    "col_id": "ID",
+    "col_ext": "Container",
+    "col_res": "Resolution / FPS",
+    "col_codecs": "Codecs",
+    "col_track": "Language / Track",
+    "col_proto": "Protocol",
+    "col_size": "Size",
+    "final_format": "Resulting -f expression",
+    "use_format": "Use selected format",
+    "diag_summary": "Format lookup diagnostics",
+    "diag_command": "Format lookup command",
+    "kind_audio": "Audio",
+    "kind_video": "Video",
+    "kind_muxed": "Video + Audio",
+    "kind_unknown": "Unknown type",
+    "size_unknown": "Unknown",
+    "size_approx": "(approx.)",
+    "prompt_unknown_role": "Stream type is unknown. Assign role: audio, video, or muxed. Cancel keeps current selection.",
+    "confirm_replace_muxed": "A muxed stream is selected. Switch to separate audio (then select a video stream)?",
+    "preview_title": "Media Preview",
+    "conflict_title": "File already exists",
+    "conflict_desc": "A file already exists in the download folder:",
+    "conflict_choose": "Choose an action for the new download.",
+    "conflict_rename": "Rename new file",
+    "conflict_overwrite": "Overwrite existing",
+    "conflict_cancel": "Cancel",
+    "resume_title": "Unfinished download found",
+    "resume_continue": "Continue existing job",
+    "resume_show": "Go to job",
+    "resume_cancel": "Choose new name / Cancel"
+  },
+  "status": {
+    "queued": "Queued",
+    "preparing": "Preparing",
+    "downloading": "Downloading",
+    "retry_wait": "Waiting to retry",
+    "postprocessing": "Postprocessing",
+    "success": "Done",
+    "error": "Error",
+    "stopped": "Stopped",
+    "interrupted": "Interrupted"
+  },
+  "units": {
+    "unknown": "unknown",
+    "b": "B",
+    "kib": "KiB",
+    "mib": "MiB",
+    "gib": "GiB"
+  },
+  "format_estimate": {
+    "pending_base": "Estimate will appear once streams are resolved",
+    "pending_conversion": "; size after audio conversion is unknown",
+    "pending_expert": " (select streams or fetch formats)",
+    "unknown": "Size unknown",
+    "partial": "Known part: {known}; other track size is unknown",
+    "approx_prefix": "Approx. ",
+    "conversion": "Source size: {size}; converted size depends on codec/bitrate"
+  },
+  "messages": {
+    "bridge_not_ready": "Application bridge is not initialized yet",
+    "url_required": "URL is required",
+    "proxy_required": "Proxy address is required",
+    "proxy_user_required": "Enter a username for proxy authentication",
+    "cookies_required": "Cookies file path is required",
+    "format_required": "No format selected in manual mode",
+    "config_saved": "Settings saved",
+    "cached_formats_shown": "Showing cached format list",
+    "formats_loaded": "Formats fetched: {count}",
+    "formats_failed": "Failed to fetch formats",
+    "size_estimated": "Size estimated from yt-dlp metadata",
+    "download_added": "Download added to queue",
+    "download_finished": "Download completed",
+    "retry_unavailable": "Retry is currently unavailable",
+    "tool_ok": "Command completed",
+    "tool_err": "Command finished with an error",
+    "copied": "Copied to clipboard"
+  },
+  "tooltips": {
+    "url": "Link to a video or media resource supported by yt-dlp.",
+    "mode": "Choose a preset quality mode or pick individual video and audio tracks manually.",
+    "audio_format": "Target format when using Audio only mode. Requires ffmpeg.exe for conversion.",
+    "selected_format": "Format selector for -f (e.g. 137+140). Use Fetch formats to pick streams visually.",
+    "output": "Destination directory and output file naming options.",
+    "download_dir": "Folder where files are saved. Relative paths resolve from the project root.",
+    "filename": "Custom file name without extension. Leave blank to use the media title.",
+    "resume": "Passes --continue to yt-dlp so interrupted downloads can resume safely.",
+    "access": "Network and authentication options for restricted or protected sites.",
+    "proxy": "Passes --proxy to yt-dlp (http://, https://, socks5://, etc.).",
+    "proxy_auth": "Embeds username and password into the proxy URL for yt-dlp. Hidden in normal mode and masked in logs.",
+    "cookies": "Passes a Netscape-format cookies.txt file for authenticated or private content.",
+    "impersonate": "Mimics a browser TLS/HTTP fingerprint for sites with anti-bot protection.",
+    "deno": "Enables Deno as a JavaScript runtime (--js-runtimes) for sites requiring JS evaluation.",
+    "section": "Downloads only the specified time interval. Requires ffmpeg.exe.",
+    "section_keyframe": "After downloading, ffprobe locates the first decodable I-frame and ffmpeg trims cleanly without re-encoding.",
+    "section_time": "Choose max unit (H:M:S, M:S, or S) and optional .000 ms. Focus auto-advances across fields as you type.",
+    "extra_args": "Additional yt-dlp flags parsed safely without a shell; conflicting lifecycle flags are blocked.",
+    "recovery": "Automatic retries on transient failures, socket timeout, and HTTP chunk size.",
+    "jobs": "Queue of active and completed download jobs with controls and live logs.",
+    "results": "YouTube-style playlist of existing downloaded files on disk with first-frame thumbnails.",
+    "history": "Log of previous download attempts stored in data/history.json with one-click repeat.",
+    "settings_concurrent": "Maximum simultaneous download jobs (default 5). More than 15 slows downloads and overflows the header bar.",
+    "settings_lang": "Switches language across the entire UI and built-in Help immediately.",
+    "settings_env": "Checks availability and versions of yt-dlp.exe, ffmpeg.exe, ffprobe.exe, deno.exe, and folders.",
+    "settings_tools": "Runs diagnostic and update commands with live streaming output."
+  },
+  "help": {
+    "title": "Application Reference & Help",
+    "intro": "Click a section on the left to jump directly to it. Every '?' tooltip across the app links straight to its matching section here.",
+    "toc_title": "Sections",
+    "sections": [
+      {
+        "id": "help-url",
+        "title": "1. Source URL",
+        "items": [
+          {
+            "name": "URL field",
+            "desc": "Paste a direct link to any video or audio page supported by yt-dlp. The app passes --no-playlist to prevent accidentally downloading entire playlists."
+          }
+        ]
+      },
+      {
+        "id": "help-mode",
+        "title": "2. Download Mode & Format Selection",
+        "items": [
+          {
+            "name": "Video + Audio",
+            "desc": "Passes -f bestvideo+bestaudio/best — downloads the best video and audio streams and merges them using ffmpeg."
+          },
+          {
+            "name": "Video only",
+            "desc": "Passes -f bestvideo — downloads only the video stream without audio."
+          },
+          {
+            "name": "Audio only / Audio format",
+            "desc": "Passes -x --audio-format <m4a|mp3|opus|wav>. Requires bin/ffmpeg.exe for audio extraction and conversion."
+          },
+          {
+            "name": "Manual selection & -f expression",
+            "desc": "Specify an exact yt-dlp format selector (e.g. 137+140). Click 'Fetch formats' to inspect all streams and combine video + audio visually."
+          },
+          {
+            "name": "From list / Estimate size",
+            "desc": "'From list' reopens cached formats without another network call. 'Estimate size' calculates expected download size, accounting for any configured time fragment."
+          }
+        ]
+      },
+      {
+        "id": "help-output",
+        "title": "3. Output File & Resuming",
+        "items": [
+          {
+            "name": "Download folder",
+            "desc": "Target directory for saved media (defaults to Downloads inside the project directory). Use 'Browse…' to pick a folder with the native Windows dialog."
+          },
+          {
+            "name": "File name (optional)",
+            "desc": "Custom filename without extension (extension is added automatically). Forbidden Windows characters are replaced with '_'. Leave empty to use the video title."
+          },
+          {
+            "name": "Resume unfinished downloads",
+            "desc": "Enables --continue and safe .part artifact ownership so interrupted transfers can resume cleanly."
+          }
+        ]
+      },
+      {
+        "id": "help-access",
+        "title": "4. Access: Proxy, Cookies, Impersonate, Deno",
+        "items": [
+          {
+            "name": "Proxy & Proxy Authentication",
+            "desc": "Passes --proxy to yt-dlp (supports http://, https://, socks4://, socks5://, socks5h://). Enable 'Authentication' to reveal optional username and password fields; credentials are URL-encoded safely and redacted from logs."
+          },
+          {
+            "name": "Cookies file",
+            "desc": "Passes --cookies <path> for authenticated, age-restricted, or private content."
+          },
+          {
+            "name": "Impersonate",
+            "desc": "Passes --impersonate <target> to mimic a browser TLS/HTTP fingerprint (Chrome, Edge, Safari, Firefox) on bot-protected sites."
+          },
+          {
+            "name": "Use Deno",
+            "desc": "Passes --js-runtimes deno:<path> for sites requiring JavaScript execution (such as YouTube). Uses bin/deno.exe or deno from PATH."
+          }
+        ]
+      },
+      {
+        "id": "help-section",
+        "title": "5. Time Fragment & Smart Time Input",
+        "items": [
+          {
+            "name": "Range unit (H:M:S · M:S · S) & .000 option",
+            "desc": "Controls which time segments are displayed. In 'M:S' mode, hours are treated as zero; in 'S' mode, hours and minutes are zero. Enabling '.000' adds a milliseconds field. Your preferences are saved automatically across restarts."
+          },
+          {
+            "name": "Keyboard-first navigation",
+            "desc": "After typing 2 digits, focus automatically advances to the next field (and straight from Start into End). Typing ':' or '.' zero-pads and advances; Backspace on an empty segment moves backward; Up/Down arrows increment/decrement; pasting strings like 01:23:45 or 05:00-06:30 fills fields automatically."
+          },
+          {
+            "name": "Trim start to first I-frame",
+            "desc": "After clipping, ffprobe inspects decoded frames to locate the first valid I-frame. If the clip starts before a keyframe, ffmpeg trims cleanly with -c copy (no re-encoding)."
+          },
+          {
+            "name": "Extra arguments",
+            "desc": "Additional yt-dlp flags parsed safely without a shell. Conflicting lifecycle flags (-o, -P, --exec, --no-part, --yes-playlist, etc.) are rejected automatically."
+          }
+        ]
+      },
+      {
+        "id": "help-recovery",
+        "title": "6. Recovery & Network",
+        "items": [
+          {
+            "name": "Auto-retry & Max restarts",
+            "desc": "Automatically retries transient network errors and HTTP 5xx with 5 / 10 / 20 / 40 / 60s backoff. Respects Retry-After on HTTP 429 and refreshes expired CDN URLs on HTTP 403/410."
+          },
+          {
+            "name": "Socket timeout",
+            "desc": "Network read/connect timeout in seconds (--socket-timeout, 1–600 s, default 30 s)."
+          },
+          {
+            "name": "HTTP chunk size",
+            "desc": "Chunk size for HTTP Range downloads (--http-chunk-size, e.g. 5M). Helps bypass bandwidth throttling on servers supporting HTTP Range."
+          }
+        ]
+      },
+      {
+        "id": "help-jobs",
+        "title": "7. Active Jobs Indicator & Downloads Tab",
+        "items": [
+          {
+            "name": "Header Active Jobs widget",
+            "desc": "Displays the count of active downloads along with individual color-coded progress bars (up to 15 bars, 1 px each at maximum). Each job keeps a distinct color matching the dot on its Downloads card. Click the widget to jump straight to Downloads."
+          },
+          {
+            "name": "Controls & live logs",
+            "desc": "Stop, resume, or retry individual jobs, view live per-job logs, and copy the redacted execution command."
+          }
+        ]
+      },
+      {
+        "id": "help-results",
+        "title": "8. Results Tab & Built-in Player",
+        "items": [
+          {
+            "name": "Available files playlist",
+            "desc": "Lists completed downloads from history whose files still exist on disk. Deleted or moved files are automatically hidden."
+          },
+          {
+            "name": "First-frame thumbnails & player",
+            "desc": "Video items show a cached first-frame thumbnail on the left (generated via ffmpeg). Clicking a thumbnail or title opens the built-in player modal with remembered volume."
+          }
+        ]
+      },
+      {
+        "id": "help-history",
+        "title": "9. History Tab",
+        "items": [
+          {
+            "name": "Log & Repeat",
+            "desc": "Stores up to 300 recent download records (succeeded or failed) in data/history.json. Clicking 'Repeat' loads the URL and saved options back onto the Home tab."
+          }
+        ]
+      },
+      {
+        "id": "help-settings",
+        "title": "10. Settings, Environment & Updates",
+        "items": [
+          {
+            "name": "Concurrent download jobs",
+            "desc": "Sets maximum parallel downloads (default 5). Values above 15 display a warning about slower download speeds and the 15-bar (1 px) display cap in the header progress widget."
+          },
+          {
+            "name": "Interface language",
+            "desc": "Switches the entire UI and Help between Russian and English. The localization system automatically discovers any JSON dictionary added to frontend/locales/."
+          },
+          {
+            "name": "Environment & Tools",
+            "desc": "Verifies yt-dlp.exe, ffmpeg.exe, ffprobe.exe, deno.exe, and runs version checks or updates with real-time log streaming."
+          }
+        ]
+      }
+    ]
+  }
+}

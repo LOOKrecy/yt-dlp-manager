@@ -4,264 +4,550 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Local yt-dlp Manager</title>
+  <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div id="toast" class="toast hidden" role="status" aria-live="polite">
     <div id="toastText"></div>
-    <button id="toastResultBtn" class="toast-action hidden" type="button">Показать результат</button>
-    <button id="toastClose" class="toast-close" type="button" aria-label="Закрыть сообщение">×</button>
+    <button id="toastResultBtn" class="toast-action hidden" type="button" data-i18n="app.show_result">Показать результат</button>
+    <button id="toastClose" class="toast-close" type="button" data-i18n-aria="app.close_message">×</button>
   </div>
-  <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
+  <div id="tooltip" class="tooltip hidden" role="tooltip">
+    <div id="tooltipBody" class="tooltip-body"></div>
+    <button id="tooltipHelpLink" type="button" class="tooltip-link hidden" data-i18n="app.help_more">Подробнее в Справке →</button>
+  </div>
 
   <header class="app-header">
-    <div>
-      <h1>Local yt-dlp Manager</h1>
-      <p>Нативная десктопная оболочка для yt-dlp.exe (Go + Wails, без локального веб-сервера).</p>
+    <div class="brand">
+      <img src="/favicon.ico" alt="" class="brand-icon" width="28" height="28">
+      <div class="brand-text">
+        <h1 data-i18n="app.title">Local yt-dlp Manager</h1>
+        <p data-i18n="app.subtitle">Локальный интерфейс для yt-dlp.exe</p>
+      </div>
     </div>
-    <div id="statusBadge" class="status-badge">Готово</div>
+    <div class="header-right">
+      <select id="headerLangSelect" class="lang-select" data-i18n-aria="app.language_aria"></select>
+      <button id="activeJobsWidget" type="button" class="active-jobs-widget" data-i18n-title="app.active_jobs_hint">
+        <div class="aj-top">
+          <span id="ajDot" class="aj-dot"></span>
+          <span id="ajText" class="aj-text" data-i18n="app.active_jobs_none">Нет активных заданий</span>
+          <span id="ajOverflow" class="aj-overflow hidden"></span>
+          <span class="aj-chevron" aria-hidden="true">›</span>
+        </div>
+        <div id="activeJobsBars" class="aj-bars empty" aria-hidden="true"></div>
+      </button>
+    </div>
   </header>
 
-  <nav class="tabs" aria-label="Разделы">
-    <button class="tab active" data-tab="download">Загрузка</button>
-    <button class="tab" data-tab="logs">Загрузки</button>
-    <button class="tab" data-tab="result">Результат</button>
-    <button class="tab" data-tab="history">История</button>
-    <button class="tab" data-tab="settings">Настройки</button>
+  <nav class="tabs" data-i18n-aria="tabs.nav_aria">
+    <button class="tab active" data-tab="download" data-i18n="tabs.home">Главная</button>
+    <button class="tab" data-tab="logs" data-i18n="tabs.downloads">Загрузки</button>
+    <button class="tab" data-tab="result" data-i18n="tabs.result">Результат</button>
+    <button class="tab" data-tab="history" data-i18n="tabs.history">История</button>
+    <button class="tab" data-tab="settings" data-i18n="tabs.settings">Настройки</button>
+    <button class="tab" data-tab="help" data-i18n="tabs.help">Справка</button>
   </nav>
 
   <main>
+    <!-- HOME TAB -->
     <section id="download" class="panel active">
-      <div class="card">
-        <label>URL <span class="required">*</span> <button type="button" class="help" data-help="Ссылка на видео, плейлист или другой ресурс, который поддерживает yt-dlp.">?</button>
-          <input id="url" type="url" placeholder="https://example.com/video" required>
-        </label>
+      <div class="card card-url">
+        <div class="url-row">
+          <label for="url" class="url-label">
+            <span data-i18n="home.url_label">URL</span> <span class="required">*</span>
+            <button type="button" class="help" data-help-key="tooltips.url" data-help-section="help-url">?</button>
+          </label>
+          <input id="url" type="url" data-i18n-placeholder="home.url_placeholder" placeholder="https://example.com/video" required>
+        </div>
       </div>
 
       <div class="grid two">
+        <!-- Download Mode -->
         <div class="card">
-          <h2>Режим загрузки <button type="button" class="help" data-help="Выберите готовый режим или ручной код формата. В пользовательском режиме можно мышью выбрать отдельно видео и аудио для объединения через +.">?</button></h2>
-          <label><input type="radio" name="download_mode" value="video" checked> Лучшее качество видео+аудио</label>
-          <label><input type="radio" name="download_mode" value="video_only"> Только видео</label>
-          <label><input type="radio" name="download_mode" value="audio"> Только аудио</label>
-          <label><input type="radio" name="download_mode" value="manual"> Пользовательский выбор</label>
-          <label>Аудиоформат <button type="button" class="help" data-help="Формат аудио при режиме Только аудио. Для конвертации нужен ffmpeg.exe.">?</button>
-            <select id="audio_format">
-              <option>m4a</option><option>mp3</option><option>opus</option><option>wav</option>
-            </select>
-          </label>
-          <label>Формат для -f <button type="button" class="help" data-help="Код формата yt-dlp, например 137+140. В окне форматов выберите видео и при необходимости аудио — приложение само составит выражение с +.">?</button>
-            <input id="selected_format" type="text" placeholder="137+140 или bestvideo+bestaudio/best">
-          </label>
-          <button id="chooseCachedFormatsBtn" type="button">Выбрать из полученного списка</button>
-          <div class="actions mode-actions">
-            <button id="formatsBtn" class="primary" type="button" disabled>Запросить форматы</button>
-            <button id="estimateSizeBtn" type="button" disabled>Оценить размер</button>
+          <div class="card-head">
+            <h2>
+              <span data-i18n="home.mode_title">Режим загрузки</span>
+              <button type="button" class="help" data-help-key="tooltips.mode" data-help-section="help-mode">?</button>
+            </h2>
           </div>
-          <p id="estimatedSize" class="size-estimate">Предполагаемый размер: не оценён</p>
+          <div class="mode-grid">
+            <label class="mode-pill"><input type="radio" name="download_mode" value="video" checked> <span data-i18n="home.mode_video">Видео + аудио</span></label>
+            <label class="mode-pill"><input type="radio" name="download_mode" value="video_only"> <span data-i18n="home.mode_video_only">Только видео</span></label>
+            <label class="mode-pill"><input type="radio" name="download_mode" value="audio"> <span data-i18n="home.mode_audio">Только аудио</span></label>
+            <label class="mode-pill"><input type="radio" name="download_mode" value="manual"> <span data-i18n="home.mode_manual">Ручной выбор</span></label>
+          </div>
+          <div class="grid mode-fields">
+            <label class="field-audio">
+              <span class="field-label"><span data-i18n="home.audio_format">Аудиоформат</span> <button type="button" class="help" data-help-key="tooltips.audio_format" data-help-section="help-mode">?</button></span>
+              <select id="audio_format">
+                <option>m4a</option><option>mp3</option><option>opus</option><option>wav</option>
+              </select>
+            </label>
+            <label class="field-format">
+              <span class="field-label"><span data-i18n="home.format_expr">Формат (-f)</span> <button type="button" class="help" data-help-key="tooltips.selected_format" data-help-section="help-mode">?</button></span>
+              <div class="input-row">
+                <input id="selected_format" type="text" data-i18n-placeholder="home.format_placeholder" placeholder="137+140">
+                <button id="chooseCachedFormatsBtn" type="button" class="browse-btn" data-i18n="home.choose_cached">Из списка</button>
+              </div>
+            </label>
+          </div>
+          <div class="actions mode-actions">
+            <button id="formatsBtn" class="primary" type="button" disabled data-i18n="home.request_formats">Запросить форматы</button>
+            <button id="estimateSizeBtn" type="button" disabled data-i18n="home.estimate_size">Оценить размер</button>
+            <span id="estimatedSize" class="size-estimate"></span>
+          </div>
         </div>
 
+        <!-- Output File -->
         <div class="card">
-          <h2>Файл результата <button type="button" class="help" data-help="Параметры папки и имени файла, в который будет сохранён результат.">?</button></h2>
-          <label>Папка сохранения <button type="button" class="help" data-help="Путь к папке загрузки. Относительный путь считается от папки проекта. Можно выбрать системным диалогом «Обзор…».">?</button>
+          <div class="card-head">
+            <h2>
+              <span data-i18n="home.output_title">Файл результата</span>
+              <button type="button" class="help" data-help-key="tooltips.output" data-help-section="help-output">?</button>
+            </h2>
+          </div>
+          <label>
+            <span class="field-label"><span data-i18n="home.download_dir">Папка сохранения</span> <button type="button" class="help" data-help-key="tooltips.download_dir" data-help-section="help-output">?</button></span>
             <div class="input-row">
               <input id="download_dir" type="text" placeholder="Downloads">
-              <button id="browseDownloadDirBtn" type="button" class="browse-btn">Обзор…</button>
+              <button id="browseDownloadDirBtn" type="button" class="browse-btn" data-i18n="home.browse">Обзор…</button>
             </div>
           </label>
-          <label>Имя файла (необязательно) <button type="button" class="help" data-help="Если оставить пустым, yt-dlp возьмёт название ролика. Недопустимые символы Windows будут заменены.">?</button>
-            <input id="filename_template" type="text" placeholder="my_video">
+          <label>
+            <span class="field-label"><span data-i18n="home.filename_label">Имя файла (необязательно)</span> <button type="button" class="help" data-help-key="tooltips.filename" data-help-section="help-output">?</button></span>
+            <input id="filename_template" type="text" data-i18n-placeholder="home.filename_placeholder" placeholder="По умолчанию — название ролика">
           </label>
-          <label><input id="resume_downloads" type="checkbox" checked> Продолжать незавершённые загрузки</label>
+          <label class="check-row">
+            <input id="resume_downloads" type="checkbox" checked>
+            <span data-i18n="home.resume_downloads">Продолжать незавершённые загрузки</span>
+            <button type="button" class="help" data-help-key="tooltips.resume" data-help-section="help-output">?</button>
+          </label>
         </div>
       </div>
-
-      <details class="card">
-        <summary><strong>Восстановление и сеть</strong></summary>
-        <label><input id="auto_retry" type="checkbox" checked> Автоматически повторять временные ошибки</label>
-        <div class="grid two compact">
-          <label>Перезапусков <input id="max_restarts" type="number" min="0" max="10" value="5"></label>
-          <label>Socket timeout, с <input id="socket_timeout" type="number" min="1" max="600" value="30"></label>
-        </div>
-        <label>HTTP chunk size (по умолчанию выключен) <input id="http_chunk_size" type="text" placeholder="например 5M"></label>
-        <p>Chunk size помогает не всем протоколам и требует поддержки HTTP Range. Для DASH/HLS, внешнего ffmpeg и загрузки фрагментов побайтовая докачка не гарантируется.</p>
-        <label>Одновременных заданий <input id="max_concurrent" type="number" min="1" max="8" value="2"></label>
-      </details>
 
       <div class="grid two">
+        <!-- Access -->
         <div class="card">
-          <h2>Доступ <button type="button" class="help" data-help="Настройки сети и авторизации для сайтов, где нужен proxy, cookies или browser impersonation.">?</button></h2>
-          <label><input id="proxy_enabled" type="checkbox"> Использовать proxy <button type="button" class="help" data-help="Включает передачу --proxy в yt-dlp. Например socks5://127.0.0.1:1080.">?</button></label>
-          <input id="proxy" type="text" placeholder="socks5://127.0.0.1:1080" disabled>
-          <label><input id="cookies_enabled" type="checkbox"> Использовать cookies-файл <button type="button" class="help" data-help="Передаёт файл cookies в yt-dlp для доступа к аккаунту или приватному контенту.">?</button></label>
-          <div class="input-row">
-            <input id="cookies_file" type="text" placeholder="C:\path\cookies.txt" disabled>
-            <button id="browseCookiesBtn" type="button" class="browse-btn" disabled>Обзор…</button>
+          <div class="card-head">
+            <h2>
+              <span data-i18n="home.access_title">Доступ</span>
+              <button type="button" class="help" data-help-key="tooltips.access" data-help-section="help-access">?</button>
+            </h2>
           </div>
-          <label><input id="impersonate_enabled" type="checkbox"> Impersonate <button type="button" class="help" data-help="Просит yt-dlp имитировать браузер. Полезно для сайтов с защитой от ботов.">?</button></label>
-          <select id="impersonate_target" disabled>
-            <option value="">Выберите target</option>
-            <option>chrome</option><option>chrome-110</option><option>chrome-120</option><option>edge</option><option>safari</option><option>firefox</option>
-          </select>
-          <label><input id="deno_enabled" type="checkbox"> Использовать Deno <button type="button" class="help" data-help="Передаёт Deno в yt-dlp как JavaScript runtime. Включайте только если сайт требует выполнение JavaScript или yt-dlp прямо просит Deno.">?</button></label>
+
+          <div class="proxy-block">
+            <div class="check-split">
+              <label class="check-row">
+                <input id="proxy_enabled" type="checkbox">
+                <span data-i18n="home.proxy_enabled">Использовать proxy</span>
+                <button type="button" class="help" data-help-key="tooltips.proxy" data-help-section="help-access">?</button>
+              </label>
+              <label id="proxyAuthToggleWrap" class="check-row check-subtle hidden">
+                <input id="proxy_auth_enabled" type="checkbox">
+                <span data-i18n="home.proxy_auth_enabled">Авторизация</span>
+                <button type="button" class="help" data-help-key="tooltips.proxy_auth" data-help-section="help-access">?</button>
+              </label>
+            </div>
+            <input id="proxy" type="text" data-i18n-placeholder="home.proxy_placeholder" placeholder="socks5://127.0.0.1:1080" disabled>
+            <div id="proxyAuthFields" class="proxy-auth-grid hidden">
+              <label>
+                <span class="field-label" data-i18n="home.proxy_username">Логин</span>
+                <input id="proxy_username" type="text" autocomplete="off" data-i18n-placeholder="home.proxy_username_placeholder" placeholder="Имя пользователя" disabled>
+              </label>
+              <label>
+                <span class="field-label" data-i18n="home.proxy_password">Пароль</span>
+                <div class="input-row">
+                  <input id="proxy_password" type="password" autocomplete="off" data-i18n-placeholder="home.proxy_password_placeholder" placeholder="Пароль" disabled>
+                  <button id="toggleProxyPasswordBtn" type="button" class="icon-toggle-btn" data-i18n-aria="home.toggle_password" title="👁">👁</button>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <label class="check-row">
+            <input id="cookies_enabled" type="checkbox">
+            <span data-i18n="home.cookies_enabled">Использовать cookies-файл</span>
+            <button type="button" class="help" data-help-key="tooltips.cookies" data-help-section="help-access">?</button>
+          </label>
+          <div class="input-row">
+            <input id="cookies_file" type="text" data-i18n-placeholder="home.cookies_placeholder" placeholder="C:\path\cookies.txt" disabled>
+            <button id="browseCookiesBtn" type="button" class="browse-btn" disabled data-i18n="home.browse">Обзор…</button>
+          </div>
+
+          <div class="access-bottom-row">
+            <div class="impersonate-col">
+              <label class="check-row">
+                <input id="impersonate_enabled" type="checkbox">
+                <span data-i18n="home.impersonate_enabled">Impersonate</span>
+                <button type="button" class="help" data-help-key="tooltips.impersonate" data-help-section="help-access">?</button>
+              </label>
+              <select id="impersonate_target" disabled>
+                <option value="" data-i18n="home.impersonate_select">Выберите target</option>
+                <option>chrome</option><option>chrome-110</option><option>chrome-120</option><option>edge</option><option>safari</option><option>firefox</option>
+              </select>
+            </div>
+            <div class="deno-col">
+              <label class="check-row">
+                <input id="deno_enabled" type="checkbox">
+                <span data-i18n="home.deno_enabled">Использовать Deno (JS runtime)</span>
+                <button type="button" class="help" data-help-key="tooltips.deno" data-help-section="help-access">?</button>
+              </label>
+            </div>
+          </div>
         </div>
 
+        <!-- Fragment & Extra Args -->
         <div class="card">
-          <h2>Фрагмент <button type="button" class="help" data-help="Скачивает только часть видео. Для нарезки нужен ffmpeg.exe.">?</button></h2>
-          <label><input id="section_enabled" type="checkbox"> Скачать только фрагмент</label>
-          <label><input id="section_keyframe_fix" type="checkbox" checked> Обрезать начало до первого ключевого кадра <button type="button" class="help" data-help="После загрузки ffprobe анализирует реально декодированные I-кадры и размер их пакетов. Если первый ключевой кадр не в начале, ffmpeg без перекодирования заменит файл версией, начинающейся с него.">?</button></label>
-          <div class="grid two compact">
-            <label>Начало <input id="section_start" type="text" value="00:00:00" placeholder="HH:MM:SS" disabled></label>
-            <label>Конец <input id="section_end" type="text" value="00:00:00" placeholder="HH:MM:SS" disabled></label>
+          <div class="card-head">
+            <h2>
+              <span data-i18n="home.section_title">Фрагмент и параметры</span>
+              <button type="button" class="help" data-help-key="tooltips.section" data-help-section="help-section">?</button>
+            </h2>
           </div>
-          <label>Дополнительные параметры <button type="button" class="help" data-help="Дополнительные аргументы yt-dlp. Они разбираются безопасно как список аргументов, без командной оболочки.">?</button>
-            <input id="extra_args" type="text" placeholder="--write-thumbnail --no-playlist">
+
+          <div class="check-split">
+            <label class="check-row">
+              <input id="section_enabled" type="checkbox">
+              <span data-i18n="home.section_enabled">Скачать только фрагмент</span>
+            </label>
+            <label class="check-row">
+              <input id="section_keyframe_fix" type="checkbox" checked>
+              <span data-i18n="home.section_keyframe_fix">Обрезать начало до I-кадра</span>
+              <button type="button" class="help" data-help-key="tooltips.section_keyframe" data-help-section="help-section">?</button>
+            </label>
+          </div>
+
+          <div id="sectionControls" class="section-controls">
+            <div class="time-toolbar">
+              <span class="time-toolbar-label">
+                <span data-i18n="home.section_unit_label">Предел:</span>
+                <button type="button" class="help" data-help-key="tooltips.section_time" data-help-section="help-section">?</button>
+              </span>
+              <div class="seg-group" role="group">
+                <button type="button" class="seg-btn" data-time-unit="hours" data-i18n="home.unit_hours">Ч:М:С</button>
+                <button type="button" class="seg-btn active" data-time-unit="minutes" data-i18n="home.unit_minutes">М:С</button>
+                <button type="button" class="seg-btn" data-time-unit="seconds" data-i18n="home.unit_seconds">С</button>
+              </div>
+              <button type="button" id="toggleMillisBtn" class="seg-btn seg-toggle" data-i18n="home.unit_millis">.000</button>
+            </div>
+
+            <div class="grid two compact">
+              <div class="time-field">
+                <span class="field-label" data-i18n="home.section_start">Начало</span>
+                <div class="time-group" data-time-target="section_start">
+                  <input type="text" inputmode="numeric" maxlength="2" class="time-seg" data-part="h" value="00" aria-label="Hours">
+                  <span class="time-sep" data-sep="h">:</span>
+                  <input type="text" inputmode="numeric" maxlength="2" class="time-seg" data-part="m" value="00" aria-label="Minutes">
+                  <span class="time-sep" data-sep="m">:</span>
+                  <input type="text" inputmode="numeric" maxlength="2" class="time-seg" data-part="s" value="00" aria-label="Seconds">
+                  <span class="time-sep" data-sep="ms">.</span>
+                  <input type="text" inputmode="numeric" maxlength="3" class="time-seg time-seg-ms" data-part="ms" value="000" aria-label="Milliseconds">
+                </div>
+                <input id="section_start" type="hidden" value="00:00:00">
+              </div>
+
+              <div class="time-field">
+                <span class="field-label" data-i18n="home.section_end">Конец</span>
+                <div class="time-group" data-time-target="section_end">
+                  <input type="text" inputmode="numeric" maxlength="2" class="time-seg" data-part="h" value="00" aria-label="Hours">
+                  <span class="time-sep" data-sep="h">:</span>
+                  <input type="text" inputmode="numeric" maxlength="2" class="time-seg" data-part="m" value="00" aria-label="Minutes">
+                  <span class="time-sep" data-sep="m">:</span>
+                  <input type="text" inputmode="numeric" maxlength="2" class="time-seg" data-part="s" value="00" aria-label="Seconds">
+                  <span class="time-sep" data-sep="ms">.</span>
+                  <input type="text" inputmode="numeric" maxlength="3" class="time-seg time-seg-ms" data-part="ms" value="000" aria-label="Milliseconds">
+                </div>
+                <input id="section_end" type="hidden" value="00:00:00">
+              </div>
+            </div>
+          </div>
+
+          <label class="extra-args-field">
+            <span class="field-label"><span data-i18n="home.extra_args">Дополнительные параметры</span> <button type="button" class="help" data-help-key="tooltips.extra_args" data-help-section="help-section">?</button></span>
+            <input id="extra_args" type="text" data-i18n-placeholder="home.extra_args_placeholder" placeholder="--write-thumbnail --embed-subs">
           </label>
         </div>
       </div>
 
+      <!-- Recovery & Network -->
+      <details class="card card-details">
+        <summary>
+          <strong data-i18n="home.recovery_title">Восстановление и сеть</strong>
+          <button type="button" class="help" data-help-key="tooltips.recovery" data-help-section="help-recovery">?</button>
+        </summary>
+        <div class="details-body">
+          <label class="check-row"><input id="auto_retry" type="checkbox" checked> <span data-i18n="home.auto_retry">Автоповтор временных ошибок</span></label>
+          <div class="grid three compact">
+            <label><span class="field-label" data-i18n="home.max_restarts">Перезапусков</span> <input id="max_restarts" type="number" min="0" max="10" value="5"></label>
+            <label><span class="field-label" data-i18n="home.socket_timeout">Socket timeout, с</span> <input id="socket_timeout" type="number" min="1" max="600" value="30"></label>
+            <label><span class="field-label" data-i18n="home.http_chunk_size">HTTP chunk size</span> <input id="http_chunk_size" type="text" data-i18n-placeholder="home.http_chunk_placeholder" placeholder="5M"></label>
+          </div>
+          <p class="hint-text" data-i18n="home.chunk_note"></p>
+        </div>
+      </details>
+
       <div class="actions sticky-actions">
-        <button id="saveConfigBtn">Сохранить настройки</button>
-        <button id="downloadBtn" class="primary" disabled>Скачать</button>
-        <button id="stopBtn" class="danger" disabled>Остановить все</button>
-        <button id="showResultBtn" disabled>Показать результат</button>
+        <button id="downloadBtn" class="primary" disabled data-i18n="home.download">Скачать</button>
+        <button id="stopBtn" class="danger" disabled data-i18n="home.stop_all">Остановить все</button>
+        <button id="saveConfigBtn" data-i18n="home.save_config">Сохранить</button>
+        <button id="showResultBtn" disabled data-i18n="home.show_result">Последний результат</button>
       </div>
     </section>
 
+    <!-- DOWNLOADS TAB -->
     <section id="logs" class="panel">
       <div class="card">
-        <h2>Загрузки <button type="button" class="help" data-help="Карточки заданий и диагностический хвост выбранного задания.">?</button></h2>
-        <div id="jobsList" class="jobs-list"><p>Загрузок пока нет.</p></div>
-        <label>Команда выбранной попытки загрузки <input id="commandLine" readonly></label>
-        <p id="selectedLogMeta">Задание для просмотра лога не выбрано.</p>
+        <div class="card-head">
+          <h2>
+            <span data-i18n="jobs.title">Загрузки</span>
+            <button type="button" class="help" data-help-key="tooltips.jobs" data-help-section="help-jobs">?</button>
+          </h2>
+        </div>
+        <div id="jobsList" class="jobs-list"></div>
+        <label>
+          <span class="field-label" data-i18n="jobs.command_label">Команда выбранной попытки</span>
+          <input id="commandLine" readonly>
+        </label>
+        <p id="selectedLogMeta" class="hint-text" data-i18n="jobs.log_not_selected"></p>
         <div class="actions">
-          <button id="copyCommandBtn">Копировать команду</button>
-          <button id="copyLogBtn">Копировать лог</button>
-          <button id="clearLogBtn">Очистить лог</button>
+          <button id="copyCommandBtn" data-i18n="jobs.copy_command">Копировать команду</button>
+          <button id="copyLogBtn" data-i18n="jobs.copy_log">Копировать лог</button>
+          <button id="clearLogBtn" data-i18n="jobs.clear_log">Очистить логи</button>
         </div>
         <pre id="logOutput" class="log-output"></pre>
       </div>
     </section>
 
+    <!-- RESULTS TAB (YOUTUBE-LIKE PLAYLIST) -->
     <section id="result" class="panel">
       <div class="card">
-        <h2>Результат <button type="button" class="help" data-help="Краткая информация о последнем скачанном файле. Предпросмотр открывается поверх страницы.">?</button></h2>
-        <dl id="resultInfo" class="result-info"></dl>
-        <div class="actions">
-          <button id="openFileBtn" disabled>Открыть файл</button>
-          <button id="openFolderBtn" disabled>Открыть папку</button>
-          <button id="previewResultBtn" disabled>Предпросмотр</button>
+        <div class="card-head">
+          <h2>
+            <span data-i18n="results.title">Доступные результаты</span>
+            <button type="button" class="help" data-help-key="tooltips.results" data-help-section="help-results">?</button>
+          </h2>
+          <div class="actions">
+            <span id="resultsCount" class="badge-muted"></span>
+            <button id="refreshResultsBtn" type="button" class="small-btn" data-i18n="results.refresh">Обновить</button>
+          </div>
         </div>
-        <p id="previewHint">Предпросмотр откроется во всплывающем окне и запомнит громкость.</p>
+        <p class="hint-text" data-i18n="results.preview_hint"></p>
+        <div id="resultsPlaylist" class="results-playlist"></div>
       </div>
     </section>
 
+    <!-- HISTORY TAB -->
     <section id="history" class="panel">
       <div class="card">
-        <h2>История <button type="button" class="help" data-help="Список последних загрузок, сохранённых в data/history.json.">?</button></h2>
-        <button id="clearHistoryBtn" class="danger">Очистить историю</button>
+        <div class="card-head">
+          <h2>
+            <span data-i18n="history.title">История загрузок</span>
+            <button type="button" class="help" data-help-key="tooltips.history" data-help-section="help-history">?</button>
+          </h2>
+          <button id="clearHistoryBtn" class="danger small-btn" data-i18n="history.clear">Очистить историю</button>
+        </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Дата</th><th>URL</th><th>Файл</th><th>Режим</th><th>Формат</th><th>Статус</th><th>Действия</th></tr></thead>
+            <thead>
+              <tr>
+                <th data-i18n="history.col_date">Дата</th>
+                <th data-i18n="history.col_url">URL</th>
+                <th data-i18n="history.col_file">Файл</th>
+                <th data-i18n="history.col_mode">Режим</th>
+                <th data-i18n="history.col_format">Формат</th>
+                <th data-i18n="history.col_status">Статус</th>
+                <th data-i18n="history.col_actions">Действия</th>
+              </tr>
+            </thead>
             <tbody id="historyBody"></tbody>
           </table>
         </div>
       </div>
     </section>
 
+    <!-- SETTINGS TAB -->
     <section id="settings" class="panel">
       <div class="card">
-        <h2>Окружение <button type="button" class="help" data-help="Проверяет наличие yt-dlp.exe, ffmpeg.exe, ffprobe.exe, deno.exe, папок данных, логов и загрузок.">?</button></h2>
-        <button id="refreshEnvBtn">Обновить статус</button>
-        <div id="environment" class="env-grid"></div>
-        <p class="download-links">Загрузки: <a href="https://github.com/yt-dlp/yt-dlp/releases/latest" target="_blank" rel="noreferrer">yt-dlp</a> · <a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noreferrer">ffmpeg/ffprobe</a> · <a href="https://github.com/denoland/deno/releases/latest" target="_blank" rel="noreferrer">Deno</a>.</p>
+        <div class="card-head">
+          <h2 data-i18n="settings.app_title">Параметры приложения</h2>
+          <button id="saveSettingsBtn" class="primary small-btn" data-i18n="settings.save_settings">Сохранить параметры</button>
+        </div>
+        <div class="grid two">
+          <div>
+            <label>
+              <span class="field-label">
+                <span data-i18n="settings.language_label">Язык интерфейса</span>
+                <button type="button" class="help" data-help-key="tooltips.settings_lang" data-help-section="help-settings">?</button>
+              </span>
+              <select id="settingsLangSelect"></select>
+            </label>
+            <p class="hint-text" data-i18n="settings.language_note"></p>
+          </div>
+          <div>
+            <label>
+              <span class="field-label">
+                <span data-i18n="settings.max_concurrent_label">Одновременных заданий по закачке</span>
+                <button type="button" class="help" data-help-key="tooltips.settings_concurrent" data-help-section="help-settings">?</button>
+              </span>
+              <input id="max_concurrent" type="number" min="1" max="50" value="5">
+            </label>
+            <p class="hint-text" data-i18n="settings.max_concurrent_default_note"></p>
+            <div id="maxConcurrentWarning" class="inline-warning hidden" role="alert" data-i18n="settings.max_concurrent_warning"></div>
+          </div>
+        </div>
       </div>
+
       <div class="card">
-        <h2>Инструменты</h2>
+        <div class="card-head">
+          <h2>
+            <span data-i18n="settings.env_title">Окружение</span>
+            <button type="button" class="help" data-help-key="tooltips.settings_env" data-help-section="help-settings">?</button>
+          </h2>
+          <button id="refreshEnvBtn" class="small-btn" data-i18n="settings.refresh_env">Обновить статус</button>
+        </div>
+        <div id="environment" class="env-grid"></div>
+        <p class="download-links">
+          <span data-i18n="settings.download_links_prefix">Ссылки на загрузку:</span>
+          <a href="https://github.com/yt-dlp/yt-dlp/releases/latest" target="_blank" rel="noreferrer">yt-dlp</a> ·
+          <a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noreferrer">ffmpeg/ffprobe</a> ·
+          <a href="https://github.com/denoland/deno/releases/latest" target="_blank" rel="noreferrer">Deno</a>
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>
+            <span data-i18n="settings.tools_title">Инструменты и обновления</span>
+            <button type="button" class="help" data-help-key="tooltips.settings_tools" data-help-section="help-settings">?</button>
+          </h2>
+        </div>
         <div class="actions">
-          <button data-tool="yt-dlp-version">Проверить версию yt-dlp</button>
-          <button data-tool="ffmpeg-version">Проверить версию ffmpeg</button>
-          <button data-tool="deno-version">Проверить версию Deno</button>
-          <button data-tool="yt-dlp-update">Обновить yt-dlp</button>
-          <button data-tool="project-check">Проверить обновление менеджера</button>
-          <button data-tool="project-update">Обновить менеджер (git pull)</button>
+          <button data-tool="yt-dlp-version" data-i18n="settings.tool_ytdlp_ver">Версия yt-dlp</button>
+          <button data-tool="ffmpeg-version" data-i18n="settings.tool_ffmpeg_ver">Версия ffmpeg</button>
+          <button data-tool="deno-version" data-i18n="settings.tool_deno_ver">Версия Deno</button>
+          <button data-tool="yt-dlp-update" class="primary" data-i18n="settings.tool_ytdlp_update">Обновить yt-dlp</button>
+          <button data-tool="project-check" data-i18n="settings.tool_project_check">Проверить обновление менеджера</button>
+          <button data-tool="project-update" data-i18n="settings.tool_project_update">Обновить менеджер (git pull)</button>
+        </div>
+        <div id="toolStatusBar" class="tool-status-bar idle">
+          <span id="toolSpinner" class="mini-spinner hidden" aria-hidden="true"></span>
+          <span id="toolStatusText" data-i18n="settings.tool_idle">Выберите инструмент для запуска.</span>
         </div>
         <pre id="toolOutput" class="raw-output"></pre>
       </div>
     </section>
+
+    <!-- HELP TAB -->
+    <section id="help" class="panel">
+      <div class="help-layout">
+        <aside class="card help-toc">
+          <h3 data-i18n="help.toc_title">Разделы</h3>
+          <nav id="helpTocList" class="help-toc-list"></nav>
+        </aside>
+        <div class="help-content">
+          <div class="card">
+            <h2 data-i18n="help.title">Справка по опциям приложения</h2>
+            <p class="hint-text" data-i18n="help.intro"></p>
+          </div>
+          <div id="helpSections" class="help-sections"></div>
+        </div>
+      </div>
+    </section>
   </main>
 
+  <!-- FORMATS MODAL -->
   <div id="formatsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="formatsTitle">
     <div class="modal-backdrop" data-close-modal="formatsModal"></div>
     <div class="modal-card modal-wide">
       <div class="modal-header">
-        <h2 id="formatsTitle">Доступные форматы</h2>
-        <button id="closeFormatsModal" type="button" class="icon-btn" aria-label="Закрыть">×</button>
+        <h2 id="formatsTitle" data-i18n="modals.formats_title">Доступные форматы</h2>
+        <button id="closeFormatsModal" type="button" class="icon-btn" data-i18n-aria="app.close">×</button>
       </div>
-      <div id="formatsLoading" class="loading"><div class="spinner"></div><p>Запрашиваю доступные форматы…</p></div>
+      <div id="formatsLoading" class="loading"><div class="spinner"></div><p data-i18n="modals.formats_loading">Запрашиваю доступные форматы…</p></div>
       <div id="formatsContent" class="hidden">
-        <p>Выберите видео и аудио в любом порядке или один поток «Видео со звуком». Для неизвестного типа назначьте роль явно. Сложное выражение -f остаётся в экспертном режиме; точный состав потоков ещё не разрешён.</p>
+        <p class="hint-text" data-i18n="modals.formats_hint"></p>
         <div class="format-picker-summary">
-          <div><strong>Видео/готовый:</strong> <span id="pickedVideoFormat">—</span></div>
-          <div><strong>Аудио:</strong> <span id="pickedAudioFormat">—</span></div>
+          <div><strong data-i18n="modals.picked_video">Видео / готовый:</strong> <span id="pickedVideoFormat">—</span></div>
+          <div><strong data-i18n="modals.picked_audio">Аудио:</strong> <span id="pickedAudioFormat">—</span></div>
         </div>
         <div class="table-wrap formats-table-wrap">
           <table>
-            <thead><tr><th>Тип</th><th>ID</th><th>Контейнер</th><th>Разрешение/FPS</th><th>Кодеки</th><th>Язык/дорожка</th><th>Протокол</th><th>Размер</th></tr></thead>
+            <thead>
+              <tr>
+                <th data-i18n="modals.col_type">Тип</th>
+                <th data-i18n="modals.col_id">ID</th>
+                <th data-i18n="modals.col_ext">Контейнер</th>
+                <th data-i18n="modals.col_res">Разрешение / FPS</th>
+                <th data-i18n="modals.col_codecs">Кодеки</th>
+                <th data-i18n="modals.col_track">Язык / дорожка</th>
+                <th data-i18n="modals.col_proto">Протокол</th>
+                <th data-i18n="modals.col_size">Размер</th>
+              </tr>
+            </thead>
             <tbody id="formatsBody"></tbody>
           </table>
         </div>
-        <label>Итоговый формат для -f <input id="formatFieldMirror" type="text"></label>
+        <label><span class="field-label" data-i18n="modals.final_format">Итоговый формат для -f</span> <input id="formatFieldMirror" type="text"></label>
         <div class="actions">
-          <button id="useFormatBtn" class="primary">Использовать выбранный формат</button>
+          <button id="useFormatBtn" class="primary" data-i18n="modals.use_format">Использовать выбранный формат</button>
         </div>
-        <details><summary>Диагностика получения форматов</summary>
-          <label>Команда получения форматов <input id="formatCommandLine" readonly></label>
+        <details><summary data-i18n="modals.diag_summary">Диагностика получения форматов</summary>
+          <label><span class="field-label" data-i18n="modals.diag_command">Команда получения форматов</span> <input id="formatCommandLine" readonly></label>
           <pre id="rawFormats" class="raw-output"></pre>
         </details>
       </div>
     </div>
   </div>
 
+  <!-- RESULT PREVIEW PLAYER MODAL -->
   <div id="resultModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="resultModalTitle">
     <div class="modal-backdrop" data-close-modal="resultModal"></div>
     <div class="modal-card modal-preview">
       <div class="modal-header">
-        <h2 id="resultModalTitle">Предпросмотр результата</h2>
-        <button id="closeResultModal" type="button" class="icon-btn" aria-label="Закрыть">×</button>
+        <h2 id="resultModalTitle" data-i18n="modals.preview_title">Предпросмотр результата</h2>
+        <button id="closeResultModal" type="button" class="icon-btn" data-i18n-aria="app.close">×</button>
       </div>
       <dl id="resultModalInfo" class="result-info"></dl>
       <div id="resultModalPreview"></div>
-      <div class="actions">
-        <button id="modalOpenFileBtn">Открыть файл</button>
-        <button id="modalOpenFolderBtn">Открыть папку</button>
+      <div class="actions" style="margin-top:.75rem;">
+        <button id="modalOpenFileBtn" data-i18n="results.open_file">Открыть</button>
+        <button id="modalOpenFolderBtn" data-i18n="results.open_folder">Папка</button>
       </div>
     </div>
   </div>
 
+  <!-- FILE CONFLICT MODAL -->
   <div id="conflictModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="conflictTitle">
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="conflictTitle">Файл уже существует</h2>
+        <h2 id="conflictTitle" data-i18n="modals.conflict_title">Файл уже существует</h2>
       </div>
-      <p>В папке сохранения уже есть файл:</p>
+      <p data-i18n="modals.conflict_desc">В папке сохранения уже есть файл:</p>
       <p id="conflictPath" class="path-text"></p>
-      <p>Выберите действие для новой загрузки.</p>
+      <p data-i18n="modals.conflict_choose">Выберите действие для новой загрузки.</p>
       <div class="actions">
-        <button id="conflictRenameBtn" class="primary">Переименовать новый файл</button>
-        <button id="conflictOverwriteBtn" class="danger">Перезаписать старый</button>
-        <button id="conflictCancelBtn">Отмена</button>
+        <button id="conflictRenameBtn" class="primary" data-i18n="modals.conflict_rename">Переименовать новый файл</button>
+        <button id="conflictOverwriteBtn" class="danger" data-i18n="modals.conflict_overwrite">Перезаписать старый</button>
+        <button id="conflictCancelBtn" data-i18n="modals.conflict_cancel">Отмена</button>
       </div>
     </div>
   </div>
 
+  <!-- RESUME CONFLICT MODAL -->
   <div id="resumeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="resumeTitle">
-    <div class="modal-backdrop"></div><div class="modal-card"><div class="modal-header"><h2 id="resumeTitle">Найдена незавершённая загрузка</h2></div>
-      <p id="resumeMessage"></p><div id="resumeActions" class="actions"></div>
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="resumeTitle" data-i18n="modals.resume_title">Найдена незавершённая загрузка</h2>
+      </div>
+      <p id="resumeMessage"></p>
+      <div id="resumeActions" class="actions"></div>
     </div>
   </div>
 
+  <script src="/i18n.js"></script>
   <script src="/format_logic.js"></script>
   <script src="/app.js"></script>
 </body>

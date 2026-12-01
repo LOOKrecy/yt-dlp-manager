@@ -17,9 +17,33 @@ func TestAppEnvironmentDataCompatibilityAndMediaHandler(t *testing.T) {
 		t.Fatalf("unexpected config loaded: %+v", cfgResp.Config)
 	}
 
+	locales := app.GetAvailableLocales()
+	hasRU, hasEN := false, false
+	for _, loc := range locales {
+		if loc.Code == "ru" {
+			hasRU = true
+		}
+		if loc.Code == "en" {
+			hasEN = true
+		}
+	}
+	if !hasRU || !hasEN {
+		t.Fatalf("expected ru and en locales, got %+v", locales)
+	}
+
 	histResp := app.GetHistory()
 	if histResp.History == nil {
 		t.Fatalf("expected non-nil history slice")
+	}
+
+	resultsResp := app.GetAvailableResults()
+	if resultsResp.Items == nil {
+		t.Fatalf("expected non-nil available results slice")
+	}
+	for _, item := range resultsResp.Items {
+		if _, err := os.Stat(item.File); err != nil {
+			t.Errorf("GetAvailableResults returned missing file: %s", item.File)
+		}
 	}
 
 	jobsSnap := app.GetJobs()
@@ -48,6 +72,15 @@ func TestAppEnvironmentDataCompatibilityAndMediaHandler(t *testing.T) {
 
 	handler := newMediaHandler()
 
+	// Verify embedded favicon
+	icoReq := httptest.NewRequest(http.MethodGet, "/favicon.ico", nil)
+	icoRec := httptest.NewRecorder()
+	handler.ServeHTTP(icoRec, icoReq)
+	if icoRec.Code != http.StatusOK || icoRec.Body.Len() == 0 {
+		t.Fatalf("expected embedded favicon 200 OK, got %d (len=%d)", icoRec.Code, icoRec.Body.Len())
+	}
+
+	// Verify HTTP Range preview
 	req := httptest.NewRequest(http.MethodGet, "/api/media?path="+url.QueryEscape(tmpFile), nil)
 	req.Header.Set("Range", "bytes=0-9")
 	rec := httptest.NewRecorder()
@@ -58,5 +91,13 @@ func TestAppEnvironmentDataCompatibilityAndMediaHandler(t *testing.T) {
 	}
 	if rec.Body.Len() != 10 {
 		t.Fatalf("expected 10 bytes in Range response, got %d", rec.Body.Len())
+	}
+
+	// Verify thumbnail handler rejects missing/non-video files cleanly
+	thumbReq := httptest.NewRequest(http.MethodGet, "/api/thumb?path="+url.QueryEscape(filepath.Join(t.TempDir(), "missing.mp4")), nil)
+	thumbRec := httptest.NewRecorder()
+	handler.ServeHTTP(thumbRec, thumbReq)
+	if thumbRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing thumb target, got %d", thumbRec.Code)
 	}
 }
