@@ -1,0 +1,116 @@
+package ytdlp
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"yt-dlp-manager/internal/paths"
+)
+
+func TestSplitExtraArgs(t *testing.T) {
+	args, err := SplitExtraArgs(`--write-thumbnail --no-playlist --postprocessor-args "ffmpeg:-movflags +faststart"`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []string{"--write-thumbnail", "--no-playlist", "--postprocessor-args", "ffmpeg:-movflags +faststart"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("got %#v, want %#v", args, want)
+	}
+
+	for _, bad := range []string{"-o custom.mp4", "--output=test", "--exec cmd", "--yes-playlist", "--no-part"} {
+		if _, err := SplitExtraArgs(bad); err == nil {
+			t.Errorf("expected forbidden flag error for %q", bad)
+		}
+	}
+}
+
+func TestRedactArgsAndDiagnostics(t *testing.T) {
+	in := []string{"yt-dlp.exe", "--proxy", "socks5://user:pass@127.0.0.1:1080", "--cookies=C:\\secret.txt", "https://example.com/watch?v=123&token=abc"}
+	got := RedactArgs(in)
+	if got[2] != "***" {
+		t.Errorf("proxy not redacted: %v", got)
+	}
+	if got[3] != "--cookies=***" {
+		t.Errorf("cookies not redacted: %v", got)
+	}
+	if got[4] != "https://example.com/watch?…" {
+		t.Errorf("url query not redacted: %s", got[4])
+	}
+
+	diag := RedactDiagnosticText("Authorization: Bearer secret123 https://cdn.example/video.mp4?sig=xyz")
+	if strings.Contains(diag, "secret123") || strings.Contains(diag, "sig=xyz") {
+		t.Errorf("diagnostic text leaked secrets: %s", diag)
+	}
+}
+
+func TestParseFormatsMetadata(t *testing.T) {
+	raw := `{
+		"id": "abc",
+		"title": "Sample",
+		"extractor": "youtube",
+		"duration": 100,
+		"formats": [
+			{"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "filesize": 1600000},
+			{"format_id": "137", "ext": "mp4", "vcodec": "avc1.640028", "acodec": "none", "width": 1920, "height": 1080, "vbr": 2000},
+			{"format_id": "18", "ext": "mp4", "vcodec": "avc1.42001E", "acodec": "mp4a.40.2", "width": 640, "height": 360, "filesize_approx": 5000000}
+		]
+	}`
+	formats, diag, err := ParseFormatsMetadata(raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(formats) != 3 {
+		t.Fatalf("expected 3 formats, got %d", len(formats))
+	}
+	if formats[0].Kind != "audio" || formats[0].SizeSource != "exact" || *formats[0].SizeBytes != 1600000 {
+		t.Errorf("unexpected audio format: %+v", formats[0])
+	}
+	if formats[1].Kind != "video" || formats[1].SizeSource != "bitrate_estimate" || *formats[1].SizeBytes != 25000000 {
+		t.Errorf("unexpected video format: %+v", formats[1])
+	}
+	if formats[2].Kind != "muxed" || !formats[2].Approximate {
+		t.Errorf("unexpected muxed format: %+v", formats[2])
+	}
+	if diag["format_count"] != 3 {
+		t.Errorf("unexpected diagnostic: %+v", diag)
+	}
+}
+
+func TestKeyframeAndRecovery(t *testing.T) {
+	probeJSON := `{"frames":[
+		{"pict_type":"P","pkt_size":"120","best_effort_timestamp_time":"0.000000"},
+		{"pict_type":"I","pkt_size":"45000","best_effort_timestamp_time":"1.250000"}
+	]}`
+	ts, size, err := FindFirstDecodedKeyframe(probeJSON)
+	if err != nil || ts == nil || *ts != 1.25 || size != 45000 {
+		t.Fatalf("unexpected keyframe result: ts=%v size=%d err=%v", ts, size, err)
+	}
+	if !NeedsKeyframeTrim(ts) {
+		t.Errorf("expected NeedsKeyframeTrim=true for 1.25s")
+	}
+
+	f429 := ClassifyFailure("downloading", 1, []string{"ERROR: HTTP Error 429: Too Many Requests", "Retry-After: 95"}, false)
+	if f429.Code != "http_429" || f429.RetryAfter != 95 {
+		t.Errorf("unexpected 429 classification: %+v", f429)
+	}
+
+	f403 := ClassifyFailure("downloading", 1, []string{"HTTP Error 403: Forbidden"}, false)
+	if f403.Code != "cdn_expired" || f403.Action != "refresh_once" {
+		t.Errorf("unexpected 403 classification: %+v", f403)
+	}
+}
+
+func TestSanitizeFilename(t *testing.T) {
+	got, err := paths.SanitizeFilenameTemplate(`CON: my*video?.mp4`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "CON_ my_video_.mp4" {
+		t.Errorf("unexpected sanitized name: %q", got)
+	}
+	gotReserved, err := paths.SanitizeFilenameTemplate("NUL")
+	if err != nil || gotReserved != "_NUL" {
+		t.Errorf("expected _NUL, got %q (err=%v)", gotReserved, err)
+	}
+}

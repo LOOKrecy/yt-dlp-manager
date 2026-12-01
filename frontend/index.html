@@ -17,7 +17,7 @@
   <header class="app-header">
     <div>
       <h1>Local yt-dlp Manager</h1>
-      <p>Локальная оболочка для yt-dlp.exe. Сервер работает только на 127.0.0.1.</p>
+      <p>Нативная десктопная оболочка для yt-dlp.exe (Go + Wails, без локального веб-сервера).</p>
     </div>
     <div id="statusBadge" class="status-badge">Готово</div>
   </header>
@@ -63,8 +63,11 @@
 
         <div class="card">
           <h2>Файл результата <button type="button" class="help" data-help="Параметры папки и имени файла, в который будет сохранён результат.">?</button></h2>
-          <label>Папка сохранения <button type="button" class="help" data-help="Путь к папке загрузки. Относительный путь считается от папки проекта.">?</button>
-            <input id="download_dir" type="text" placeholder="Downloads">
+          <label>Папка сохранения <button type="button" class="help" data-help="Путь к папке загрузки. Относительный путь считается от папки проекта. Можно выбрать системным диалогом «Обзор…».">?</button>
+            <div class="input-row">
+              <input id="download_dir" type="text" placeholder="Downloads">
+              <button id="browseDownloadDirBtn" type="button" class="browse-btn">Обзор…</button>
+            </div>
           </label>
           <label>Имя файла (необязательно) <button type="button" class="help" data-help="Если оставить пустым, yt-dlp возьмёт название ролика. Недопустимые символы Windows будут заменены.">?</button>
             <input id="filename_template" type="text" placeholder="my_video">
@@ -91,7 +94,10 @@
           <label><input id="proxy_enabled" type="checkbox"> Использовать proxy <button type="button" class="help" data-help="Включает передачу --proxy в yt-dlp. Например socks5://127.0.0.1:1080.">?</button></label>
           <input id="proxy" type="text" placeholder="socks5://127.0.0.1:1080" disabled>
           <label><input id="cookies_enabled" type="checkbox"> Использовать cookies-файл <button type="button" class="help" data-help="Передаёт файл cookies в yt-dlp для доступа к аккаунту или приватному контенту.">?</button></label>
-          <input id="cookies_file" type="text" placeholder="C:\path\cookies.txt" disabled>
+          <div class="input-row">
+            <input id="cookies_file" type="text" placeholder="C:\path\cookies.txt" disabled>
+            <button id="browseCookiesBtn" type="button" class="browse-btn" disabled>Обзор…</button>
+          </div>
           <label><input id="impersonate_enabled" type="checkbox"> Impersonate <button type="button" class="help" data-help="Просит yt-dlp имитировать браузер. Полезно для сайтов с защитой от ботов.">?</button></label>
           <select id="impersonate_target" disabled>
             <option value="">Выберите target</option>
@@ -108,7 +114,7 @@
             <label>Начало <input id="section_start" type="text" value="00:00:00" placeholder="HH:MM:SS" disabled></label>
             <label>Конец <input id="section_end" type="text" value="00:00:00" placeholder="HH:MM:SS" disabled></label>
           </div>
-          <label>Дополнительные параметры <button type="button" class="help" data-help="Дополнительные аргументы yt-dlp. Они разбираются безопасно как список, без shell=True.">?</button>
+          <label>Дополнительные параметры <button type="button" class="help" data-help="Дополнительные аргументы yt-dlp. Они разбираются безопасно как список аргументов, без командной оболочки.">?</button>
             <input id="extra_args" type="text" placeholder="--write-thumbnail --no-playlist">
           </label>
         </div>
@@ -257,6 +263,6 @@
   </div>
 
   <script src="/format_logic.js"></script>
-<script src="/app.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

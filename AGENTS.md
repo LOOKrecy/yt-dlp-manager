@@ -2,84 +2,81 @@
 
 ## Project
 
-This project is a local Windows-only single-page web application for managing yt-dlp.exe through a browser UI.
+This project is a local Windows-only native desktop application for managing `yt-dlp.exe` through a single-window UI powered by Go and Wails v2 (Edge WebView2).
 
-The app is not a public web service. It must run only on localhost.
+The app is not a web service and must not open any TCP/HTTP network listening ports.
 
 ## Architecture
 
 Use:
 
-- Python 3.11+
-- FastAPI
-- Uvicorn
-- Vanilla HTML/CSS/JavaScript
-- JSON files for config and history
-- subprocess with shell=False for running yt-dlp.exe
+- Go 1.22+
+- Wails v2 (`github.com/wailsapp/wails/v2`) with embedded assets (`embed.FS`)
+- Vanilla HTML/CSS/JavaScript (no frontend bundlers)
+- JSON files for config, jobs, and history
+- `os/exec` without invoking `cmd.exe` or PowerShell for running `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe`, and `deno.exe`
 
 Do not use:
 
-- Gradio
-- React
-- Vue
-- Angular
+- Python / FastAPI / Uvicorn / Gradio
+- React / Vue / Angular
 - Docker
 - Node.js build tools
-- shell=True for user-controlled commands
+- Shell command strings (`cmd /c`) for user-controlled commands
 
 ## Security rules
 
-Never build a shell command as one string.
+Never build a shell command as one string for execution.
 
-Always run yt-dlp.exe with subprocess using a list of arguments.
+Always run `yt-dlp.exe` and media tools via `exec.Command` using an explicit slice of arguments, with `HideWindow: true` on Windows.
 
-User-provided extra arguments must be parsed safely and must never be passed through shell=True.
+User-provided extra arguments must be parsed safely (`CommandLineToArgvW`-compatible) and conflicting lifecycle flags must be rejected.
 
-The server must bind to 127.0.0.1 only.
+Do not expose any listening TCP socket; serve local media previews only through the in-process Wails `AssetServer.Handler` after path validation.
 
 ## Expected project layout
 
-- app/main.py
-- app/config_manager.py
-- app/ytdlp_service.py
-- app/process_manager.py
-- app/history_manager.py
-- app/path_utils.py
-- app/static/index.html
-- app/static/styles.css
-- app/static/app.js
-- bin/yt-dlp.exe
-- bin/ffmpeg.exe
-- bin/ffprobe.exe
-- data/config.json
-- data/history.json
-- Downloads/
-- logs/
-- requirements.txt
-- start.bat
-- README.md
+- `main.go`
+- `app.go`
+- `wails.json`
+- `go.mod`
+- `internal/models/`
+- `internal/paths/`
+- `internal/store/`
+- `internal/ytdlp/`
+- `internal/manager/`
+- `frontend/index.html`
+- `frontend/styles.css`
+- `frontend/app.js`
+- `frontend/format_logic.js`
+- `bin/yt-dlp.exe`
+- `bin/ffmpeg.exe`
+- `bin/ffprobe.exe`
+- `bin/deno.exe` (optional)
+- `data/config.json`
+- `data/history.json`
+- `data/jobs.json`
+- `Downloads/`
+- `logs/`
+- `yt-dlp-manager.exe` (built binary)
+- `README.md`
 
 ## Development style
 
-Keep code simple and explicit.
+Keep code simple, idiomatic, and explicit.
 
-Prefer small modules and clear functions.
+Prefer small packages and clear functions.
 
-Add type hints where useful.
-
-Do not hide errors. Return clear error messages to the frontend.
+Do not hide errors. Return clear Russian error messages to the frontend.
 
 ## Verification
 
 Before considering the task complete:
 
-1. The app starts from start.bat.
-2. The browser opens the local UI.
-3. Config is saved and loaded.
-4. Environment check detects yt-dlp.exe and ffmpeg.exe.
-5. Format list can be requested with -F.
-6. A selected format can be used for download.
-7. Logs are visible in the UI.
-8. Download can be stopped.
-9. Download history is saved.
-10. Result file can be opened or previewed when supported.
+1. `go test ./...` passes.
+2. `yt-dlp-manager.exe` builds cleanly as a Windows GUI binary (`-H windowsgui`).
+3. Config and history load and save compatibly with existing `data/*.json`.
+4. Environment check detects `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe`, and `deno.exe`.
+5. Native folder and cookies file selection dialogs work.
+6. Format list can be requested and a selected format can be used for download.
+7. Logs and progress stream to the UI, downloads can be stopped, history is saved, and media preview works.
