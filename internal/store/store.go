@@ -87,19 +87,24 @@ func LoadConfig() models.AppConfig {
 	cfgPath := paths.ConfigPath()
 	if !paths.FileExists(cfgPath) {
 		_ = SaveConfig(cfg)
+		paths.SetToolPaths(cfg.YtDlpPath, cfg.FfmpegPath, cfg.FfprobePath, cfg.DenoPath)
 		return cfg
 	}
 	ok, err := ReadJSON(cfgPath, &cfg)
 	if !ok || err != nil {
-		return models.DefaultConfig()
+		def := models.DefaultConfig()
+		paths.SetToolPaths(def.YtDlpPath, def.FfmpegPath, def.FfprobePath, def.DenoPath)
+		return def
 	}
 	cfg.Normalize()
+	paths.SetToolPaths(cfg.YtDlpPath, cfg.FfmpegPath, cfg.FfprobePath, cfg.DenoPath)
 	return cfg
 }
 
 func SaveConfig(cfg models.AppConfig) error {
 	_ = paths.EnsureProjectDirs()
 	cfg.Normalize()
+	paths.SetToolPaths(cfg.YtDlpPath, cfg.FfmpegPath, cfg.FfprobePath, cfg.DenoPath)
 	mu.Lock()
 	defer mu.Unlock()
 	return AtomicWrite(paths.ConfigPath(), cfg)

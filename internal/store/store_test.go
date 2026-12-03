@@ -28,6 +28,10 @@ func TestStoreConfigHistoryAndCorruptBackup(t *testing.T) {
 	cfg.SectionTimeUnit = "hours"
 	cfg.SectionShowMillis = true
 	cfg.MaxConcurrent = 20
+	cfg.YtDlpPath = `C:\Tools\yt-dlp.exe`
+	cfg.FfmpegPath = `C:\Tools\ffmpeg.exe`
+	cfg.FfprobePath = `C:\Tools\ffprobe.exe`
+	cfg.DenoPath = `C:\Tools\deno.exe`
 	if err := SaveConfig(cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
@@ -36,7 +40,9 @@ func TestStoreConfigHistoryAndCorruptBackup(t *testing.T) {
 	if reloaded.LastURL != "https://example.com/test" || !reloaded.ProxyEnabled || !reloaded.ProxyAuthEnabled ||
 		reloaded.ProxyUsername != "alice" || reloaded.ProxyPassword != "p@ss:word" ||
 		reloaded.Language != "en" || reloaded.SectionTimeUnit != "hours" || !reloaded.SectionShowMillis ||
-		reloaded.MaxConcurrent != 20 {
+		reloaded.MaxConcurrent != 20 || reloaded.YtDlpPath != `C:\Tools\yt-dlp.exe` ||
+		reloaded.FfmpegPath != `C:\Tools\ffmpeg.exe` || reloaded.FfprobePath != `C:\Tools\ffprobe.exe` ||
+		reloaded.DenoPath != `C:\Tools\deno.exe` {
 		t.Fatalf("reloaded config mismatch: %+v", reloaded)
 	}
 

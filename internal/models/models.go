@@ -40,6 +40,10 @@ type AppConfig struct {
 	SocketTimeout      int    `json:"socket_timeout"`
 	HTTPChunkSize      string `json:"http_chunk_size"`
 	MaxConcurrent      int    `json:"max_concurrent"`
+	YtDlpPath          string `json:"yt_dlp_path,omitempty"`
+	FfmpegPath         string `json:"ffmpeg_path,omitempty"`
+	FfprobePath        string `json:"ffprobe_path,omitempty"`
+	DenoPath           string `json:"deno_path,omitempty"`
 }
 
 func DefaultConfig() AppConfig {
@@ -203,6 +207,7 @@ type HistoryEntry struct {
 	OutputFile       string          `json:"output_file"`
 	Mode             string          `json:"mode"`
 	Format           string          `json:"format"`
+	ResolvedFormat   string          `json:"resolved_format,omitempty"`
 	Status           string          `json:"status"`
 	Error            string          `json:"error"`
 	FilenameTemplate string          `json:"filename_template"`
@@ -356,4 +361,40 @@ type ToolResponse struct {
 	Success    bool   `json:"success"`
 	Output     string `json:"output"`
 	ReturnCode int    `json:"return_code"`
+}
+
+type AppUpdateResponse struct {
+	CurrentVersion  string `json:"current_version"`
+	LatestVersion   string `json:"latest_version"`
+	UpdateAvailable bool   `json:"update_available"`
+	NoReleases      bool   `json:"no_releases"`
+	ReleaseURL      string `json:"release_url"`
+	RepositoryURL   string `json:"repository_url"`
+	PublishedAt     string `json:"published_at"`
+	Error           string `json:"error"`
+}
+
+type MediaProbeResponse struct {
+	Duration float64 `json:"duration"`
+	Size     int64   `json:"size"`
+	Width    int     `json:"width"`
+	Height   int     `json:"height"`
+	HasVideo bool    `json:"has_video"`
+}
+
+type TrimVideoRequest struct {
+	FilePath     string  `json:"file_path"`
+	StartSeconds float64 `json:"start_seconds"`
+	EndSeconds   float64 `json:"end_seconds"`
+}
+
+type TrimVideoResponse struct {
+	Success        bool    `json:"success"`
+	File           string  `json:"file"`
+	Size           int64   `json:"size"`
+	Duration       float64 `json:"duration"`
+	EffectiveStart float64 `json:"effective_start"`
+	EffectiveEnd   float64 `json:"effective_end"`
+	PreviewURL     string  `json:"preview_url"`
+	ThumbnailURL   string  `json:"thumbnail_url"`
 }

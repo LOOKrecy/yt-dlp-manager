@@ -8,9 +8,17 @@ const JOB_COLORS = [
   '#6366f1', '#eab308', '#d946ef', '#0ea5e9', '#fb7185'
 ];
 
+const TOOL_DOWNLOAD_URLS = {
+  yt_dlp: 'https://github.com/yt-dlp/yt-dlp/releases/latest',
+  ffmpeg: 'https://www.gyan.dev/ffmpeg/builds/',
+  ffprobe: 'https://www.gyan.dev/ffmpeg/builds/',
+  deno: 'https://github.com/denoland/deno/releases/latest'
+};
+
 const state = {
   formats: [],
-  formatsCache: new Map(),
+  formatsCache: new Map(), // keyed strictly by normalized URL
+  lastUrl: '',
   tempVideo: '',
   tempAudio: '',
   lastResult: null,
@@ -19,6 +27,7 @@ const state = {
   jobColorMap: new Map(),
   nextColorIdx: 0,
   conflictResolve: null,
+  confirmResolve: null,
   toastTimer: null,
   formatsKey: '',
   selection: FormatLogic.empty(),
@@ -30,7 +39,16 @@ const state = {
   sectionTimeUnit: 'minutes',
   sectionShowMillis: false,
   runningTool: '',
-  saveDebounceTimer: null
+  saveDebounceTimer: null,
+  toolPaths: { yt_dlp_path: '', ffmpeg_path: '', ffprobe_path: '', deno_path: '' },
+  toolSetupKind: '',
+  urlMissingPrompted: false,
+  trimItem: null,
+  trimDuration: 0,
+  trimStart: 0,
+  trimEnd: 0,
+  trimBusy: false,
+  latestReleaseUrl: ''
 };
 
 const fields = [
@@ -98,6 +116,8 @@ function switchTab(name) {
     loadAvailableResults().catch(() => {});
   } else if (name === 'history') {
     loadHistory().catch(() => {});
+  } else if (name === 'settings') {
+    refreshEnvironment().catch(() => {});
   }
 }
 
@@ -109,6 +129,108 @@ function setMode(v) {
   const el = document.querySelector(`[name=download_mode][value="${v}"]`);
   if (el) el.checked = true;
   updateControls();
+}
+
+/* ==================== Confirmation Modal ==================== */
+
+function askConfirm(title, bodyText) {
+  $('confirmTitle').textContent = title;
+  $('confirmBody').textContent = bodyText;
+  openModal('confirmModal');
+  return new Promise(resolve => { state.confirmResolve = resolve; });
+}
+
+/* ==================== Missing Tool Check & Setup Modal ==================== */
+
+function openToolSetupModal(kind, isStartup = false) {
+  state.toolSetupKind = kind;
+  const displayName = kind === 'yt_dlp' ? 'yt-dlp.exe' : (kind === 'ffmpeg' ? 'ffmpeg.exe / ffprobe.exe' : 'deno.exe');
+  $('toolSetupTitle').textContent = t('tool_setup.title', { name: displayName });
+  $('toolSetupDesc').textContent = isStartup
+    ? `${t('tool_setup.subtitle_startup')} ${t(`tool_setup.desc_${kind}`)}`
+    : t(`tool_setup.desc_${kind}`);
+
+  const locateBtn = $('toolSetupLocateBtn');
+  const locateProbeBtn = $('toolSetupLocateProbeBtn');
+  if (kind === 'ffmpeg') {
+    locateBtn.textContent = t('tool_setup.locate_ffmpeg_btn');
+    locateProbeBtn.classList.remove('hidden');
+  } else {
+    locateBtn.textContent = t('tool_setup.locate_btn');
+    locateProbeBtn.classList.add('hidden');
+  }
+
+  $('toolSetupInstructions').textContent = t(`tool_setup.download_instructions_${kind}`);
+  const dlUrl = TOOL_DOWNLOAD_URLS[kind] || TOOL_DOWNLOAD_URLS.yt_dlp;
+  const urlLink = $('toolSetupUrlLink');
+  urlLink.href = dlUrl;
+  urlLink.textContent = dlUrl;
+  $('toolSetupDownloadBox').classList.add('hidden');
+
+  openModal('toolSetupModal');
+}
+
+async function ensureToolAvailable(kind, opts = {}) {
+  const status = await invoke('CheckToolsStatus');
+  if (kind === 'yt_dlp') {
+    if (status.yt_dlp?.exists) return true;
+    openToolSetupModal('yt_dlp', Boolean(opts.isStartup));
+    return false;
+  }
+  if (kind === 'ffmpeg') {
+    if (status.ffmpeg?.exists && status.ffprobe?.exists) return true;
+    openToolSetupModal('ffmpeg', Boolean(opts.isStartup));
+    return false;
+  }
+  if (kind === 'deno') {
+    if (status.deno?.exists) return true;
+    openToolSetupModal('deno', Boolean(opts.isStartup));
+    return false;
+  }
+  return true;
+}
+
+async function checkStartupTools() {
+  try {
+    const status = await invoke('CheckToolsStatus');
+    if (!status.yt_dlp?.exists) {
+      openToolSetupModal('yt_dlp', true);
+    } else if (!status.ffmpeg?.exists || !status.ffprobe?.exists) {
+      openToolSetupModal('ffmpeg', true);
+    }
+  } catch {}
+}
+
+async function locateToolFromModal(toolKey) {
+  try {
+    const selected = await invoke('SelectToolExecutable', toolKey);
+    if (!selected) return;
+    await loadToolPathsFromConfig();
+    await refreshEnvironment().catch(() => {});
+    const status = await invoke('CheckToolsStatus');
+    const kind = state.toolSetupKind;
+    const ready = kind === 'ffmpeg'
+      ? (status.ffmpeg?.exists && status.ffprobe?.exists)
+      : Boolean(status[kind]?.exists);
+    showMessage(t('tool_setup.found_toast', { path: selected }), 'ok');
+    if (ready) {
+      state.urlMissingPrompted = false;
+      closeModal('toolSetupModal');
+    }
+  } catch (err) {
+    showMessage(err.message, 'error');
+  }
+}
+
+async function loadToolPathsFromConfig() {
+  const resp = await invoke('GetConfig');
+  const c = resp.config || {};
+  state.toolPaths = {
+    yt_dlp_path: c.yt_dlp_path || '',
+    ffmpeg_path: c.ffmpeg_path || '',
+    ffprobe_path: c.ffprobe_path || '',
+    deno_path: c.deno_path || ''
+  };
 }
 
 /* ==================== Smart Segmented Time Picker ==================== */
@@ -139,6 +261,18 @@ function formatCanonicalTime(parts) {
     return `${hh}:${mm}:${ss}.${String(parts.ms).padStart(3, '0')}`;
   }
   return `${hh}:${mm}:${ss}`;
+}
+
+function formatSecondsFull(sec) {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const totalMs = Math.round(safe * 1000);
+  const ms = totalMs % 1000;
+  const totalS = Math.floor(totalMs / 1000);
+  const s = totalS % 60;
+  const totalM = Math.floor(totalS / 60);
+  const m = totalM % 60;
+  const h = Math.floor(totalM / 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
 function timeStringToSeconds(str) {
@@ -241,10 +375,7 @@ function setupTimeInputs() {
         }
       };
 
-      seg.addEventListener('focus', () => {
-        requestAnimationFrame(() => seg.select());
-      });
-
+      seg.addEventListener('focus', () => requestAnimationFrame(() => seg.select()));
       seg.addEventListener('blur', clampAndPad);
 
       seg.addEventListener('input', () => {
@@ -356,7 +487,11 @@ function collectConfig() {
     max_restarts: +$('max_restarts').value || 0,
     socket_timeout: +$('socket_timeout').value || 30,
     http_chunk_size: $('http_chunk_size').value.trim(),
-    max_concurrent: Number.isFinite(maxConc) && maxConc >= 1 ? maxConc : 5
+    max_concurrent: Number.isFinite(maxConc) && maxConc >= 1 ? maxConc : 5,
+    yt_dlp_path: state.toolPaths.yt_dlp_path || '',
+    ffmpeg_path: state.toolPaths.ffmpeg_path || '',
+    ffprobe_path: state.toolPaths.ffprobe_path || '',
+    deno_path: state.toolPaths.deno_path || ''
   };
 }
 
@@ -405,8 +540,12 @@ function updateMaxConcurrentWarning() {
   $('maxConcurrentWarning').classList.toggle('hidden', val <= 15);
 }
 
+function urlCacheKey() {
+  return $('url').value.trim();
+}
+
 function updateControls() {
-  const url = !!$('url').value.trim();
+  const url = urlCacheKey();
   const running = state.jobs.some(j => j.running || j.worker_active);
   const proxyOn = $('proxy_enabled').checked;
   const proxyAuthOn = proxyOn && $('proxy_auth_enabled').checked;
@@ -433,7 +572,7 @@ function updateControls() {
   $('estimateSizeBtn').disabled = !url;
   $('downloadBtn').disabled = !url || (mode() === 'manual' && !$('selected_format').value.trim());
   $('stopBtn').disabled = !running;
-  $('chooseCachedFormatsBtn').disabled = !state.formatsCache.has(JSON.stringify(formatRequest()));
+  $('chooseCachedFormatsBtn').disabled = !url || !state.formatsCache.has(url);
   const hasAnyResult = Boolean(state.lastResult?.file || state.availableResults.length);
   $('showResultBtn').disabled = !hasAnyResult;
   updateMaxConcurrentWarning();
@@ -449,6 +588,13 @@ async function loadConfig() {
     if (el.type === 'checkbox') el.checked = Boolean(val);
     else el.value = val ?? '';
   });
+  state.lastUrl = (c.last_url || '').trim();
+  state.toolPaths = {
+    yt_dlp_path: c.yt_dlp_path || '',
+    ffmpeg_path: c.ffmpeg_path || '',
+    ffprobe_path: c.ffprobe_path || '',
+    deno_path: c.deno_path || ''
+  };
   state.sectionTimeUnit = c.section_time_unit || 'minutes';
   state.sectionShowMillis = Boolean(c.section_show_millis);
   applyTimeUnitUI();
@@ -533,6 +679,48 @@ async function changeLanguage(code) {
   scheduleAutoSave();
 }
 
+/* ==================== GitHub Releases Update Check (Help Tab) ==================== */
+
+async function checkAppUpdates() {
+  const btn = $('checkAppUpdateBtn');
+  const box = $('appUpdateStatus');
+  const spin = $('appUpdateSpinner');
+  const txt = $('appUpdateText');
+  const openBtn = $('appUpdateOpenBtn');
+
+  btn.disabled = true;
+  box.className = 'tool-status-bar running';
+  spin.classList.remove('hidden');
+  openBtn.classList.add('hidden');
+  txt.textContent = t('help.update_checking');
+
+  try {
+    const res = await invoke('CheckAppUpdate');
+    spin.classList.add('hidden');
+    if (res.error) {
+      box.className = 'tool-status-bar error';
+      txt.textContent = t('help.update_error', { error: res.error });
+    } else if (res.no_releases) {
+      box.className = 'tool-status-bar idle';
+      txt.textContent = t('help.update_no_releases');
+    } else if (res.update_available) {
+      box.className = 'tool-status-bar ok';
+      txt.textContent = t('help.update_available', { latest: res.latest_version, current: res.current_version });
+      state.latestReleaseUrl = res.release_url || res.repository_url;
+      openBtn.classList.remove('hidden');
+    } else {
+      box.className = 'tool-status-bar ok';
+      txt.textContent = t('help.update_latest', { current: res.current_version });
+    }
+  } catch (err) {
+    spin.classList.add('hidden');
+    box.className = 'tool-status-bar error';
+    txt.textContent = t('help.update_error', { error: err.message });
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /* ==================== Active Jobs Header Widget ==================== */
 
 function countActiveJobs(jobs) {
@@ -601,36 +789,69 @@ async function loadTargets() {
   s.value = v;
 }
 
-const componentLinks = {
-  yt_dlp: 'https://github.com/yt-dlp/yt-dlp/releases/latest',
-  ffmpeg: 'https://www.gyan.dev/ffmpeg/builds/',
-  ffprobe: 'https://www.gyan.dev/ffmpeg/builds/',
-  deno: 'https://github.com/denoland/deno/releases/latest'
-};
+const TOOL_KEYS = new Set(['yt_dlp', 'ffmpeg', 'ffprobe', 'deno']);
 
 async function refreshEnvironment() {
   const e = await invoke('GetEnvironment', true);
-  $('environment').innerHTML = Object.entries(e).map(([k, v]) => `
-    <div class="env-card">
-      <strong>${esc(k)}</strong>${v.optional ? ` <span class="hint-text">(${esc(t('settings.env_optional'))})</span>` : ''}
+  $('environment').innerHTML = Object.entries(e).map(([k, v]) => {
+    const isTool = TOOL_KEYS.has(k);
+    const sourceBadge = isTool && v.exists && v.source
+      ? `<span class="env-source-badge">${esc(t(`settings.source_${v.source}`))}</span>`
+      : '';
+    const toolActions = isTool ? `
+      <div class="env-card-actions">
+        <button type="button" class="small" data-locate-tool="${esc(k)}">${esc(t('settings.locate_btn'))}</button>
+        ${v.custom_path ? `<button type="button" class="small" data-reset-tool="${esc(k)}">${esc(t('settings.reset_path_btn'))}</button>` : ''}
+        ${TOOL_DOWNLOAD_URLS[k] ? `<a href="${TOOL_DOWNLOAD_URLS[k]}" target="_blank" rel="noreferrer">${esc(t('settings.download_page'))}</a>` : ''}
+      </div>
+    ` : '';
+    return `<div class="env-card">
+      <div class="env-card-head">
+        <strong>${esc(k)}${v.optional ? ` <span class="hint-text">(${esc(t('settings.env_optional'))})</span>` : ''}</strong>
+        ${sourceBadge}
+      </div>
       <p class="${v.exists ? 'ok' : 'warn'}">${v.exists ? esc(t('settings.env_ok')) : esc(t('settings.env_missing'))}</p>
       <p>${esc(v.path || '')}</p>
-      <p>${esc(v.version || v.error || '')}</p>
-      ${componentLinks[k] ? `<a href="${componentLinks[k]}" target="_blank" rel="noreferrer">${esc(t('settings.download_page'))}</a>` : ''}
-    </div>
-  `).join('');
+      ${(v.version || v.error) ? `<p>${esc(v.version || v.error)}</p>` : ''}
+      ${toolActions}
+    </div>`;
+  }).join('');
 }
 
-/* ==================== Modals & Formats ==================== */
+/* ==================== Modals & Formats (Cached by URL Only) ==================== */
 
 function openModal(id) { $(id).classList.remove('hidden'); }
 function closeModal(id) {
   $(id).classList.add('hidden');
-  if (id === 'resultModal') $('resultModalPreview').querySelector('video,audio')?.pause();
+  if (id === 'resultModal') {
+    const media = $('resultModalPreview').querySelector('video,audio');
+    if (media) {
+      media.pause();
+      media.removeAttribute('src');
+      media.load();
+    }
+  }
+  if (id === 'trimModal') {
+    const v = $('trimVideo');
+    if (v) {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
+  }
 }
 
-function cacheKey() { return JSON.stringify(formatRequest()); }
-function currentFormats() { return state.formatsKey === cacheKey() ? state.formats : []; }
+function currentFormats() {
+  const key = urlCacheKey();
+  if (state.formatsKey === key && state.formats.length) return state.formats;
+  const cached = state.formatsCache.get(key);
+  if (cached && Array.isArray(cached.formats)) {
+    state.formats = cached.formats;
+    state.formatsKey = key;
+    return state.formats;
+  }
+  return [];
+}
 
 function restoreFormats() {
   state.selection = FormatLogic.restore($('formatFieldMirror').value, currentFormats());
@@ -640,7 +861,7 @@ function restoreFormats() {
 }
 
 function prepareFormats() {
-  $('formatFieldMirror').value = mode() === 'manual' ? $('selected_format').value : '';
+  $('formatFieldMirror').value = $('selected_format').value.trim();
   restoreFormats();
   openModal('formatsModal');
 }
@@ -664,7 +885,7 @@ function estimate() {
 
 function showFormats(d, cached = false) {
   state.formats = d.formats || [];
-  state.formatsKey = cacheKey();
+  state.formatsKey = urlCacheKey();
   $('rawFormats').textContent = JSON.stringify({ metadata: d.diagnostic || {}, stderr: d.stderr || '' }, null, 2);
   $('formatCommandLine').value = d.command || '';
   $('formatsContent').classList.remove('hidden');
@@ -674,10 +895,11 @@ function showFormats(d, cached = false) {
 }
 
 async function requestFormats(sizeOnly = false) {
+  if (!(await ensureToolAvailable('yt_dlp'))) return;
   const err = validate(true);
   if (err) return showMessage(err, 'error');
   const request = formatRequest();
-  const key = JSON.stringify(request);
+  const key = urlCacheKey();
   const requestId = ++state.formatRequestId;
   if (!sizeOnly) {
     prepareFormats();
@@ -686,7 +908,7 @@ async function requestFormats(sizeOnly = false) {
   }
   try {
     const d = await invoke('GetFormats', request);
-    if (requestId !== state.formatRequestId || key !== cacheKey()) return;
+    if (requestId !== state.formatRequestId || key !== urlCacheKey()) return;
     if (!d.success) throw new Error(d.error || t('messages.formats_failed'));
     state.formatsCache.set(key, d);
     state.formats = d.formats || [];
@@ -821,6 +1043,9 @@ async function performDownload(cp = 'ask', rp = 'ask') {
 }
 
 async function startDownload() {
+  if (!(await ensureToolAvailable('yt_dlp'))) return;
+  if ($('section_enabled').checked && !(await ensureToolAvailable('ffmpeg'))) return;
+  if ($('deno_enabled').checked && !(await ensureToolAvailable('deno'))) return;
   const e = validate();
   if (e) return showMessage(e, 'error');
   await saveConfig(false);
@@ -853,6 +1078,7 @@ function renderJobs(d) {
       `<button class="small" data-log-job="${esc(j.id)}">${esc(t('jobs.log'))}</button>`;
     const stageLabel = localizedStatus(j.stage || j.status);
 
+    // Colored dot correlates with header Active Jobs bar; progress bar itself uses standard primary color.
     return `<article class="job-card" data-job="${esc(j.id)}">
       <div class="job-head">
         <strong class="job-title-wrap">
@@ -862,7 +1088,7 @@ function renderJobs(d) {
         <span class="job-status">${esc(stageLabel)} · ${esc(pct)}${j.speed ? ` · ${esc(bytes(j.speed))}${esc(t('jobs.speed_suffix'))}` : ''}</span>
       </div>
       <div class="job-progress-wrap">
-        <div class="job-progress-fill" style="width:${pctWidth}%;background:${color}"></div>
+        <div class="job-progress-fill" style="width:${pctWidth}%"></div>
       </div>
       ${(j.reason || retry) ? `<div class="job-error">${esc(j.reason || retry)}</div>` : ''}
       <div class="job-meta">
@@ -908,7 +1134,7 @@ async function showJobLog(id, reset = true) {
   state.logTimer = setTimeout(() => state.selectedLogJob && showJobLog(state.selectedLogJob, false).catch(() => {}), 1000);
 }
 
-/* ==================== Results Playlist & Player Modal ==================== */
+/* ==================== Results Playlist, Player Modal & Video Trimmer ==================== */
 
 const VIDEO_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10,9 16,12 10,15" fill="currentColor" stroke="none"/></svg>`;
 const AUDIO_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
@@ -944,6 +1170,7 @@ function renderAvailableResults() {
       </div>
       <div class="playlist-actions">
         <button type="button" class="primary small-btn" data-play-result="${idx}">${esc(t('results.play'))}</button>
+        ${item.is_video ? `<button type="button" class="small-btn" data-trim-result="${idx}">${esc(t('results.trim'))}</button>` : ''}
         <button type="button" class="small-btn" data-open-file="${idx}">${esc(t('results.open_file'))}</button>
         <button type="button" class="small-btn" data-open-folder="${idx}">${esc(t('results.open_folder'))}</button>
       </div>
@@ -990,9 +1217,12 @@ function openResultModal(item) {
   if (!r || !r.file) return;
   state.lastResult = r;
   $('resultModalInfo').innerHTML = resultModalInfoHtml(r);
+  const isVideo = r.is_video || r.preview_type === 'video';
+  $('modalTrimBtn').classList.toggle('hidden', !isVideo);
+
   $('resultModalPreview').innerHTML = r.preview_type
-    ? `<${r.preview_type} controls autoplay src="${esc(r.preview_url)}"></${r.preview_type}>`
-    : `<p class="hint-text">${esc(t('results.no_preview'))}</p>`;
+    ? `<${r.preview_type} controls preload="metadata" src="${esc(r.preview_url)}"></${r.preview_type}>`
+    : `<p class="hint-text" style="padding:1rem;">${esc(t('results.no_preview'))}</p>`;
 
   const mediaEl = $('resultModalPreview').querySelector('video,audio');
   if (mediaEl) {
@@ -1007,9 +1237,139 @@ function openResultModal(item) {
   openModal('resultModal');
 }
 
+function updateTrimUI(seekTarget = null) {
+  const dur = Math.max(0.1, state.trimDuration || 0.1);
+  state.trimStart = Math.max(0, Math.min(state.trimStart, dur));
+  state.trimEnd = Math.max(0, Math.min(state.trimEnd, dur));
+
+  $('trimSliderStart').value = String(state.trimStart);
+  $('trimSliderEnd').value = String(state.trimEnd);
+  $('trimStartInput').value = formatSecondsFull(state.trimStart);
+  $('trimEndInput').value = formatSecondsFull(state.trimEnd);
+
+  const leftPct = (state.trimStart / dur) * 100;
+  const rightPct = (state.trimEnd / dur) * 100;
+  const hl = $('trimRangeHighlight');
+  hl.style.left = `${Math.min(leftPct, rightPct)}%`;
+  hl.style.width = `${Math.max(0, rightPct - leftPct)}%`;
+
+  const selDur = Math.max(0, state.trimEnd - state.trimStart);
+  $('trimDurationSummary').textContent = t('trim.selected_duration', {
+    dur: formatSecondsFull(selDur),
+    total: formatSecondsFull(dur)
+  });
+
+  $('trimApplyBtn').disabled = state.trimBusy || state.trimEnd <= state.trimStart + 0.05;
+
+  if (seekTarget !== null) {
+    const v = $('trimVideo');
+    if (v && Number.isFinite(seekTarget) && v.readyState >= 1) {
+      v.currentTime = seekTarget;
+    }
+  }
+}
+
+async function openTrimModal(item) {
+  if (!item || !item.file) return;
+  if (!(await ensureToolAvailable('ffmpeg'))) return;
+
+  closeModal('resultModal');
+  state.trimItem = item;
+  state.trimBusy = false;
+  $('trimFileName').textContent = item.file_name || item.file;
+  $('trimBusyBar').classList.add('hidden');
+  $('trimLoading').classList.remove('hidden');
+  $('trimEditorBody').classList.add('hidden');
+  $('trimApplyBtn').disabled = true;
+  openModal('trimModal');
+
+  try {
+    const info = await invoke('ProbeMediaInfo', item.file);
+    const dur = info.duration > 0 ? info.duration : 1;
+    state.trimDuration = dur;
+    state.trimStart = 0;
+    state.trimEnd = dur;
+
+    const s1 = $('trimSliderStart');
+    const s2 = $('trimSliderEnd');
+    s1.min = '0';
+    s1.max = String(dur);
+    s2.min = '0';
+    s2.max = String(dur);
+    const step = dur > 600 ? '0.2' : '0.05';
+    s1.step = step;
+    s2.step = step;
+
+    const v = $('trimVideo');
+    v.src = item.preview_url;
+    const savedVol = parseFloat(localStorage.getItem('ytm_volume'));
+    if (Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 1) {
+      v.volume = savedVol;
+    }
+
+    $('trimLoading').classList.add('hidden');
+    $('trimEditorBody').classList.remove('hidden');
+    updateTrimUI();
+  } catch (err) {
+    closeModal('trimModal');
+    showMessage(err.message, 'error');
+  }
+}
+
+async function applyTrimVideo() {
+  if (!state.trimItem || state.trimBusy) return;
+  if (state.trimEnd <= state.trimStart + 0.05) {
+    return showMessage(t('trim.invalid_range'), 'error');
+  }
+
+  state.trimBusy = true;
+  $('trimBusyBar').classList.remove('hidden');
+  $('trimApplyBtn').disabled = true;
+  $('trimCancelBtn').disabled = true;
+
+  // Release active video element before overwriting file on Windows.
+  const v = $('trimVideo');
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+
+  try {
+    const res = await invoke('TrimVideo', {
+      file_path: state.trimItem.file,
+      start_seconds: state.trimStart,
+      end_seconds: state.trimEnd
+    });
+    const updatedItem = {
+      ...state.trimItem,
+      size: res.size,
+      preview_url: res.preview_url,
+      thumbnail_url: res.thumbnail_url
+    };
+    state.lastResult = updatedItem;
+    closeModal('trimModal');
+    showMessage(t('trim.done', { size: bytes(res.size) }), 'ok');
+    await loadAvailableResults();
+  } catch (err) {
+    v.src = state.trimItem.preview_url;
+    showMessage(err.message, 'error');
+  } finally {
+    state.trimBusy = false;
+    $('trimBusyBar').classList.add('hidden');
+    $('trimCancelBtn').disabled = false;
+    updateTrimUI();
+  }
+}
+
 /* ==================== History ==================== */
 
 let cachedHistoryItems = [];
+
+function formatHistoryFormatDisplay(h) {
+  const reqFmt = (h.format || '').trim();
+  const resFmt = (h.resolved_format || '').trim();
+  if (reqFmt && resFmt && reqFmt !== resFmt) return `${reqFmt} → ${resFmt}`;
+  return reqFmt || resFmt || '—';
+}
 
 function renderHistoryTable() {
   if (!cachedHistoryItems.length) {
@@ -1022,9 +1382,14 @@ function renderHistoryTable() {
       <td>${esc(h.url)}</td>
       <td>${esc(h.output_file)}</td>
       <td>${esc(h.mode)}</td>
-      <td>${esc(h.format)}</td>
+      <td>${esc(formatHistoryFormatDisplay(h))}</td>
       <td>${esc(localizedStatus(h.status))}</td>
-      <td><button class="small" data-repeat="${i}">${esc(t('history.repeat'))}</button></td>
+      <td>
+        <div class="history-actions">
+          <button class="small" data-repeat="${i}">${esc(t('history.repeat'))}</button>
+          <button class="small" data-repeat-formats="${i}">${esc(t('history.pick_formats'))}</button>
+        </div>
+      </td>
     </tr>
   `).join('');
 }
@@ -1033,6 +1398,38 @@ async function loadHistory() {
   const d = await invoke('GetHistory');
   cachedHistoryItems = d.history || [];
   renderHistoryTable();
+}
+
+function applyHistoryItemToHome(h) {
+  const snapshot = h.request_snapshot || {};
+  fields.forEach(id => {
+    const el = $(id);
+    if (!el || snapshot[id] === undefined) return;
+    if (el.type === 'checkbox') el.checked = Boolean(snapshot[id]);
+    else el.value = snapshot[id];
+  });
+  if (snapshot.section_time_unit) state.sectionTimeUnit = snapshot.section_time_unit;
+  if (snapshot.section_show_millis !== undefined) state.sectionShowMillis = Boolean(snapshot.section_show_millis);
+  applyTimeUnitUI();
+  writeGroupTime('section_start', snapshot.section_start || '00:00:00');
+  writeGroupTime('section_end', snapshot.section_end || '00:00:00');
+
+  const nextUrl = (snapshot.url || h.url || '').trim();
+  if (nextUrl !== state.lastUrl) {
+    state.lastUrl = nextUrl;
+    state.formats = [];
+    state.formatsKey = '';
+    state.selection = FormatLogic.empty();
+  }
+  $('url').value = nextUrl;
+  $('download_dir').value = snapshot.download_dir || h.download_dir || 'Downloads';
+  $('filename_template').value = snapshot.filename_template || h.filename_template || '';
+  const restoredFmt = snapshot.selected_format || h.resolved_format || (h.mode === 'manual' ? h.format : '') || '';
+  $('selected_format').value = restoredFmt;
+  setMode(snapshot.download_mode || h.mode || 'video');
+  estimate();
+  updateControls();
+  switchTab('download');
 }
 
 /* ==================== Interactive Tooltips -> Help Deep-Link ==================== */
@@ -1109,7 +1506,13 @@ function setupTooltips() {
       hideNow();
     }
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') hideNow(); });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    hideNow();
+    ['formatsModal', 'resultModal', 'trimModal', 'toolSetupModal'].forEach(id => {
+      if (!$(id).classList.contains('hidden')) closeModal(id);
+    });
+  });
 }
 
 /* ==================== Settings Tools Live Runner ==================== */
@@ -1134,6 +1537,28 @@ function setToolRunningUI(action, label) {
 async function runToolAction(btn) {
   if (state.runningTool) return;
   const action = btn.dataset.tool;
+
+  if (action === 'yt-dlp-update') {
+    const status = await invoke('CheckToolsStatus');
+    if (!status.yt_dlp?.exists) {
+      openToolSetupModal('yt_dlp', false);
+      return;
+    }
+    if (!status.yt_dlp.is_local) {
+      const ok = await askConfirm(
+        t('confirm.external_ytdlp_title'),
+        t('confirm.external_ytdlp_body', { path: status.yt_dlp.full_path || status.yt_dlp.path })
+      );
+      if (!ok) return;
+    }
+  } else if (action === 'yt-dlp-version') {
+    if (!(await ensureToolAvailable('yt_dlp'))) return;
+  } else if (action === 'ffmpeg-version') {
+    if (!(await ensureToolAvailable('ffmpeg'))) return;
+  } else if (action === 'deno-version') {
+    if (!(await ensureToolAvailable('deno'))) return;
+  }
+
   const label = btn.textContent.trim();
   const out = $('toolOutput');
   setToolRunningUI(action, label);
@@ -1149,7 +1574,7 @@ async function runToolAction(btn) {
       bar.className = 'tool-status-bar ok';
       $('toolStatusText').textContent = t('settings.tool_done_ok', { name: label });
       showMessage(t('messages.tool_ok'), 'ok');
-      if (action === 'yt-dlp-update' || action === 'project-update') {
+      if (action === 'yt-dlp-update') {
         refreshEnvironment().catch(() => {});
       }
     } else {
@@ -1186,6 +1611,34 @@ function setup() {
   });
 
   $('saveSettingsBtn').onclick = () => saveConfig(true).catch(err => showMessage(err.message, 'error'));
+  $('openBinFromEnvBtn').onclick = () => invoke('OpenBinFolder').catch(err => showMessage(err.message, 'error'));
+
+  $('environment').onclick = async e => {
+    const locBtn = e.target.closest('[data-locate-tool]');
+    if (locBtn) {
+      try {
+        const selected = await invoke('SelectToolExecutable', locBtn.dataset.locateTool);
+        if (selected) {
+          await loadToolPathsFromConfig();
+          await refreshEnvironment();
+          showMessage(t('tool_setup.found_toast', { path: selected }), 'ok');
+        }
+      } catch (err) {
+        showMessage(err.message, 'error');
+      }
+      return;
+    }
+    const resetBtn = e.target.closest('[data-reset-tool]');
+    if (resetBtn) {
+      try {
+        await invoke('ClearToolPath', resetBtn.dataset.resetTool);
+        await loadToolPathsFromConfig();
+        await refreshEnvironment();
+      } catch (err) {
+        showMessage(err.message, 'error');
+      }
+    }
+  };
 
   $('toggleProxyPasswordBtn').onclick = () => {
     const pwd = $('proxy_password');
@@ -1196,6 +1649,10 @@ function setup() {
     const btn = e.target.closest('[data-jump-help]');
     if (btn) jumpToHelpSection(btn.dataset.jumpHelp);
   };
+  $('checkAppUpdateBtn').onclick = () => checkAppUpdates();
+  $('appUpdateOpenBtn').onclick = () => {
+    if (state.latestReleaseUrl) invoke('OpenExternalURL', state.latestReleaseUrl).catch(() => {});
+  };
 
   document.addEventListener('click', e => {
     const link = e.target.closest('a[href^="http"]');
@@ -1205,25 +1662,46 @@ function setup() {
     }
   });
 
-  const formatCacheAffecting = new Set([
-    'url', 'proxy_enabled', 'proxy', 'proxy_auth_enabled', 'proxy_username', 'proxy_password',
-    'cookies_enabled', 'cookies_file', 'impersonate_enabled', 'impersonate_target', 'deno_enabled', 'extra_args'
-  ]);
-
-  fields.forEach(id => {
-    const el = $(id);
-    if (!el) return;
-    const handler = () => {
-      if (formatCacheAffecting.has(id)) {
-        $('selected_format').value = '';
+  // URL change is the ONLY field edit that invalidates fetched formats/selected format.
+  const handleUrlChanged = (checkMissing = false) => {
+    const currentUrl = urlCacheKey();
+    if (currentUrl !== state.lastUrl) {
+      state.lastUrl = currentUrl;
+      state.formatRequestId++;
+      $('formatsLoading').classList.add('hidden');
+      $('formatsContent').classList.add('hidden');
+      if (state.formatsCache.has(currentUrl)) {
+        const cached = state.formatsCache.get(currentUrl);
+        state.formats = cached.formats || [];
+        state.formatsKey = currentUrl;
+      } else {
         state.formats = [];
         state.formatsKey = '';
         state.selection = FormatLogic.empty();
         state.tempAudio = state.tempVideo = '';
-        state.formatRequestId++;
-        $('formatsLoading').classList.add('hidden');
-        $('formatsContent').classList.add('hidden');
+        $('selected_format').value = '';
       }
+      state.urlMissingPrompted = false;
+    }
+    if (checkMissing && currentUrl && !state.urlMissingPrompted) {
+      state.urlMissingPrompted = true;
+      ensureToolAvailable('yt_dlp').catch(() => {});
+    }
+    estimate();
+    updateControls();
+  };
+
+  $('url').addEventListener('paste', () => {
+    setTimeout(() => handleUrlChanged(true), 0);
+  });
+  $('url').addEventListener('input', () => handleUrlChanged(true));
+  $('url').addEventListener('change', () => handleUrlChanged(true));
+
+  // Non-URL fields NEVER wipe fetched formats or selected_format!
+  fields.filter(id => id !== 'url').forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    const handler = () => {
       estimate();
       updateControls();
     };
@@ -1233,11 +1711,20 @@ function setup() {
     }
   });
 
+  // Feature-specific missing tool checks
+  $('section_enabled').addEventListener('change', () => {
+    if ($('section_enabled').checked) {
+      ensureToolAvailable('ffmpeg').catch(() => {});
+    }
+  });
+  $('deno_enabled').addEventListener('change', () => {
+    if ($('deno_enabled').checked) {
+      ensureToolAvailable('deno').catch(() => {});
+    }
+  });
+
+  // Switching download mode preserves selected_format & cached formats list.
   document.querySelectorAll('[name=download_mode]').forEach(x => x.onchange = () => {
-    $('selected_format').value = '';
-    state.selection = FormatLogic.empty();
-    state.tempAudio = state.tempVideo = '';
-    $('formatFieldMirror').value = '';
     estimate();
     updateControls();
   });
@@ -1259,7 +1746,7 @@ function setup() {
       const selected = await invoke('SelectCookiesFile', $('cookies_file').value);
       if (selected) {
         $('cookies_file').value = selected;
-        $('cookies_file').dispatchEvent(new Event('input'));
+        updateControls();
       }
     } catch (err) {
       showMessage(err.message, 'error');
@@ -1269,7 +1756,12 @@ function setup() {
   $('saveConfigBtn').onclick = () => saveConfig(true).catch(err => showMessage(err.message, 'error'));
   $('formatsBtn').onclick = () => requestFormats().catch(err => showMessage(err.message, 'error'));
   $('estimateSizeBtn').onclick = () => requestFormats(true).catch(err => showMessage(err.message, 'error'));
-  $('chooseCachedFormatsBtn').onclick = () => { prepareFormats(); showFormats(state.formatsCache.get(cacheKey()), true); };
+  $('chooseCachedFormatsBtn').onclick = () => {
+    const cached = state.formatsCache.get(urlCacheKey());
+    if (!cached) return;
+    prepareFormats();
+    showFormats(cached, true);
+  };
   $('downloadBtn').onclick = () => startDownload().catch(e => showMessage(e.message, 'error'));
   $('stopBtn').onclick = () => invoke('StopDownload', '').then(refreshLogs).catch(e => showMessage(e.message, 'error'));
 
@@ -1284,6 +1776,12 @@ function setup() {
 
   $('refreshResultsBtn').onclick = () => loadAvailableResults().catch(err => showMessage(err.message, 'error'));
   $('resultsPlaylist').onclick = e => {
+    const trim = e.target.closest('[data-trim-result]');
+    if (trim) {
+      const item = state.availableResults[+trim.dataset.trimResult];
+      if (item) openTrimModal(item);
+      return;
+    }
     const openFile = e.target.closest('[data-open-file]');
     if (openFile) {
       const item = state.availableResults[+openFile.dataset.openFile];
@@ -1302,6 +1800,77 @@ function setup() {
       if (item) openResultModal(item);
     }
   };
+
+  // Trimmer modal controls
+  $('modalTrimBtn').onclick = () => state.lastResult && openTrimModal(state.lastResult);
+  $('closeTrimModal').onclick = () => !state.trimBusy && closeModal('trimModal');
+  $('trimCancelBtn').onclick = () => !state.trimBusy && closeModal('trimModal');
+  $('trimApplyBtn').onclick = () => applyTrimVideo();
+
+  $('trimSliderStart').addEventListener('input', e => {
+    const val = parseFloat(e.target.value) || 0;
+    state.trimStart = Math.min(val, Math.max(0, state.trimEnd - 0.1));
+    updateTrimUI(state.trimStart);
+  });
+  $('trimSliderEnd').addEventListener('input', e => {
+    const val = parseFloat(e.target.value) || 0;
+    state.trimEnd = Math.max(val, Math.min(state.trimDuration, state.trimStart + 0.1));
+    updateTrimUI(state.trimEnd);
+  });
+  $('trimStartInput').addEventListener('change', e => {
+    const sec = timeStringToSeconds(e.target.value);
+    state.trimStart = Math.max(0, Math.min(sec, Math.max(0, state.trimEnd - 0.1)));
+    updateTrimUI(state.trimStart);
+  });
+  $('trimEndInput').addEventListener('change', e => {
+    const sec = timeStringToSeconds(e.target.value);
+    state.trimEnd = Math.min(state.trimDuration, Math.max(sec, state.trimStart + 0.1));
+    updateTrimUI(state.trimEnd);
+  });
+  $('trimSetStartNowBtn').onclick = () => {
+    const v = $('trimVideo');
+    if (!v || !Number.isFinite(v.currentTime)) return;
+    state.trimStart = Math.min(v.currentTime, Math.max(0, state.trimEnd - 0.1));
+    updateTrimUI();
+  };
+  $('trimSetEndNowBtn').onclick = () => {
+    const v = $('trimVideo');
+    if (!v || !Number.isFinite(v.currentTime)) return;
+    state.trimEnd = Math.max(v.currentTime, Math.min(state.trimDuration, state.trimStart + 0.1));
+    updateTrimUI();
+  };
+
+  // Tool setup modal controls
+  $('closeToolSetupModal').onclick = () => closeModal('toolSetupModal');
+  $('toolSetupLaterBtn').onclick = () => closeModal('toolSetupModal');
+  $('toolSetupLocateBtn').onclick = () => locateToolFromModal(state.toolSetupKind);
+  $('toolSetupLocateProbeBtn').onclick = () => locateToolFromModal('ffprobe');
+  $('toolSetupDownloadBtn').onclick = () => $('toolSetupDownloadBox').classList.remove('hidden');
+  $('toolSetupOpenUrlBtn').onclick = () => {
+    const url = TOOL_DOWNLOAD_URLS[state.toolSetupKind] || TOOL_DOWNLOAD_URLS.yt_dlp;
+    invoke('OpenExternalURL', url).catch(() => {});
+  };
+  $('toolSetupOpenBinBtn').onclick = () => invoke('OpenBinFolder').catch(err => showMessage(err.message, 'error'));
+  $('toolSetupRecheckBtn').onclick = async () => {
+    const status = await invoke('CheckToolsStatus');
+    await refreshEnvironment().catch(() => {});
+    const kind = state.toolSetupKind;
+    const ready = kind === 'ffmpeg'
+      ? (status.ffmpeg?.exists && status.ffprobe?.exists)
+      : Boolean(status[kind]?.exists);
+    if (ready) {
+      const p = status[kind]?.path || '';
+      state.urlMissingPrompted = false;
+      closeModal('toolSetupModal');
+      showMessage(t('tool_setup.found_toast', { path: p }), 'ok');
+    } else {
+      showMessage(t('tool_setup.still_missing_toast'), 'error');
+    }
+  };
+
+  // Confirmation modal controls
+  $('confirmOkBtn').onclick = () => { closeModal('confirmModal'); state.confirmResolve?.(true); };
+  $('confirmCancelBtn').onclick = () => { closeModal('confirmModal'); state.confirmResolve?.(false); };
 
   $('formatsBody').onclick = e => {
     const b = e.target.closest('[data-format-index]');
@@ -1323,7 +1892,10 @@ function setup() {
   $('toast').onmouseleave = () => showMessage($('toastText').textContent, $('toast').classList.contains('error') ? 'error' : 'ok', { resultAction: !$('toastResultBtn').classList.contains('hidden') });
   document.addEventListener('click', e => { if (!$('toast').classList.contains('hidden') && !e.target.closest('#toast')) hideMessage(); });
 
-  document.querySelectorAll('[data-close-modal]').forEach(x => x.onclick = () => closeModal(x.dataset.closeModal));
+  document.querySelectorAll('[data-close-modal]').forEach(x => x.onclick = () => {
+    if (x.dataset.closeModal === 'trimModal' && state.trimBusy) return;
+    closeModal(x.dataset.closeModal);
+  });
   $('closeFormatsModal').onclick = () => closeModal('formatsModal');
   $('closeResultModal').onclick = () => closeModal('resultModal');
   $('showResultBtn').onclick = () => openResultModal(state.lastResult || state.availableResults[0]);
@@ -1345,27 +1917,20 @@ function setup() {
 
   $('clearHistoryBtn').onclick = () => invoke('ClearHistory').then(() => Promise.all([loadHistory(), loadAvailableResults()])).catch(err => showMessage(err.message, 'error'));
   $('historyBody').onclick = e => {
-    if (e.target.dataset.repeat === undefined) return;
-    const h = cachedHistoryItems[+e.target.dataset.repeat];
-    if (!h) return;
-    const snapshot = h.request_snapshot || {};
-    fields.forEach(id => {
-      const el = $(id);
-      if (!el || snapshot[id] === undefined) return;
-      if (el.type === 'checkbox') el.checked = Boolean(snapshot[id]);
-      else el.value = snapshot[id];
-    });
-    if (snapshot.section_time_unit) state.sectionTimeUnit = snapshot.section_time_unit;
-    if (snapshot.section_show_millis !== undefined) state.sectionShowMillis = Boolean(snapshot.section_show_millis);
-    applyTimeUnitUI();
-    writeGroupTime('section_start', snapshot.section_start || '00:00:00');
-    writeGroupTime('section_end', snapshot.section_end || '00:00:00');
-    $('url').value = snapshot.url || h.url;
-    $('download_dir').value = snapshot.download_dir || h.download_dir;
-    $('filename_template').value = snapshot.filename_template || h.filename_template || '';
-    setMode(snapshot.download_mode || h.mode);
-    updateControls();
-    switchTab('download');
+    const repeatBtn = e.target.closest('[data-repeat]');
+    if (repeatBtn) {
+      const h = cachedHistoryItems[+repeatBtn.dataset.repeat];
+      if (h) applyHistoryItemToHome(h);
+      return;
+    }
+    const fmtBtn = e.target.closest('[data-repeat-formats]');
+    if (fmtBtn) {
+      const h = cachedHistoryItems[+fmtBtn.dataset.repeatFormats];
+      if (h) {
+        applyHistoryItemToHome(h);
+        requestFormats().catch(() => {});
+      }
+    }
   };
 
   [['conflictRenameBtn', 'rename'], ['conflictOverwriteBtn', 'overwrite'], ['conflictCancelBtn', 'cancel']].forEach(([id, v]) => {
@@ -1413,10 +1978,12 @@ function subscribeEvents() {
 
 (async () => {
   I18n.onChange(onLanguageChanged);
-  const [locales, cfg] = await Promise.all([
+  const [locales, cfg, appVer] = await Promise.all([
     invoke('GetAvailableLocales').catch(() => [{ code: 'ru', name: 'Russian', native_name: 'Русский' }]),
-    loadConfig()
+    loadConfig(),
+    invoke('GetAppVersion').catch(() => '0.1.0')
   ]);
+  $('appVersionText').textContent = `v${appVer}`;
   await I18n.init(cfg.language || 'ru', locales);
   populateLanguageSelects();
   renderHelpTab();
@@ -1430,4 +1997,5 @@ function subscribeEvents() {
     loadHistory(),
     loadAvailableResults()
   ]);
+  await checkStartupTools();
 })().catch(e => showMessage(e.message, 'error'));

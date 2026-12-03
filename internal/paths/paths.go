@@ -15,9 +15,20 @@ import (
 	"yt-dlp-manager/internal/procutil"
 )
 
+type ToolResolution struct {
+	Path       string
+	Source     string // "local", "custom", "path", "missing"
+	IsLocal    bool
+	Exists     bool
+	CustomPath string
+}
+
 var (
 	rootOnce    sync.Once
 	projectRoot string
+
+	toolMu        sync.RWMutex
+	customToolMap = map[string]string{}
 
 	forbiddenCharsRe = regexp.MustCompile(`[<>:"/\\|?*]`)
 	reservedNames    = map[string]bool{
@@ -31,6 +42,21 @@ var (
 
 func SetRootForTest(dir string) {
 	projectRoot = dir
+}
+
+func SetToolPaths(ytdlp, ffmpeg, ffprobe, deno string) {
+	toolMu.Lock()
+	defer toolMu.Unlock()
+	customToolMap["yt_dlp"] = strings.TrimSpace(ytdlp)
+	customToolMap["ffmpeg"] = strings.TrimSpace(ffmpeg)
+	customToolMap["ffprobe"] = strings.TrimSpace(ffprobe)
+	customToolMap["deno"] = strings.TrimSpace(deno)
+}
+
+func getCustomToolPath(key string) string {
+	toolMu.RLock()
+	defer toolMu.RUnlock()
+	return customToolMap[key]
 }
 
 func ProjectRoot() string {
@@ -72,10 +98,116 @@ func LogsDir() string      { return filepath.Join(ProjectRoot(), "logs") }
 func ConfigPath() string   { return filepath.Join(DataDir(), "config.json") }
 func HistoryPath() string  { return filepath.Join(DataDir(), "history.json") }
 func JobsPath() string     { return filepath.Join(DataDir(), "jobs.json") }
-func YtDlpPath() string    { return filepath.Join(BinDir(), "yt-dlp.exe") }
-func FfmpegPath() string   { return filepath.Join(BinDir(), "ffmpeg.exe") }
-func FfprobePath() string  { return filepath.Join(BinDir(), "ffprobe.exe") }
-func DenoPath() string     { return filepath.Join(BinDir(), "deno.exe") }
+
+func DefaultYtDlpPath() string   { return filepath.Join(BinDir(), "yt-dlp.exe") }
+func DefaultFfmpegPath() string  { return filepath.Join(BinDir(), "ffmpeg.exe") }
+func DefaultFfprobePath() string { return filepath.Join(BinDir(), "ffprobe.exe") }
+func DefaultDenoPath() string    { return filepath.Join(BinDir(), "deno.exe") }
+
+func isInsideBinDir(target string) bool {
+	binKey := WindowsPathKey(BinDir())
+	parentKey := WindowsPathKey(filepath.Dir(target))
+	return parentKey == binKey
+}
+
+func resolveTool(key, exeName, lookName string) ToolResolution {
+	custom := getCustomToolPath(key)
+	if custom != "" {
+		resolved := ResolveUserPath(custom, "")
+		if FileExists(resolved) {
+			local := isInsideBinDir(resolved)
+			src := "custom"
+			if local {
+				src = "local"
+			}
+			return ToolResolution{
+				Path:       resolved,
+				Source:     src,
+				IsLocal:    local,
+				Exists:     true,
+				CustomPath: custom,
+			}
+		}
+	}
+
+	localPath := filepath.Join(BinDir(), exeName)
+	if FileExists(localPath) {
+		return ToolResolution{
+			Path:       localPath,
+			Source:     "local",
+			IsLocal:    true,
+			Exists:     true,
+			CustomPath: custom,
+		}
+	}
+
+	if found, err := exec.LookPath(lookName); err == nil && FileExists(found) {
+		abs, absErr := filepath.Abs(found)
+		if absErr == nil {
+			found = abs
+		}
+		local := isInsideBinDir(found)
+		src := "path"
+		if local {
+			src = "local"
+		}
+		return ToolResolution{
+			Path:       found,
+			Source:     src,
+			IsLocal:    local,
+			Exists:     true,
+			CustomPath: custom,
+		}
+	}
+
+	return ToolResolution{
+		Path:       "",
+		Source:     "missing",
+		IsLocal:    false,
+		Exists:     false,
+		CustomPath: custom,
+	}
+}
+
+func ResolveYtDlp() ToolResolution   { return resolveTool("yt_dlp", "yt-dlp.exe", "yt-dlp") }
+func ResolveFfmpeg() ToolResolution  { return resolveTool("ffmpeg", "ffmpeg.exe", "ffmpeg") }
+func ResolveFfprobe() ToolResolution { return resolveTool("ffprobe", "ffprobe.exe", "ffprobe") }
+func ResolveDeno() ToolResolution    { return resolveTool("deno", "deno.exe", "deno") }
+
+func YtDlpPath() string {
+	if res := ResolveYtDlp(); res.Exists {
+		return res.Path
+	}
+	return DefaultYtDlpPath()
+}
+
+func FfmpegPath() string {
+	if res := ResolveFfmpeg(); res.Exists {
+		return res.Path
+	}
+	return DefaultFfmpegPath()
+}
+
+func FfprobePath() string {
+	if res := ResolveFfprobe(); res.Exists {
+		return res.Path
+	}
+	return DefaultFfprobePath()
+}
+
+func DenoPath() string {
+	if res := ResolveDeno(); res.Exists {
+		return res.Path
+	}
+	return DefaultDenoPath()
+}
+
+func FindDenoPath() string {
+	if res := ResolveDeno(); res.Exists {
+		return res.Path
+	}
+	return ""
+}
 
 func EnsureProjectDirs() error {
 	for _, dir := range []string{BinDir(), DownloadsDir(), DataDir(), LogsDir()} {
@@ -163,19 +295,8 @@ func BuildOutputTemplate(downloadDir, filenameTemplate string) (string, error) {
 	return filepath.Join(downloadDir, "%(title)s.%(ext)s"), nil
 }
 
-func FindDenoPath() string {
-	local := DenoPath()
-	if FileExists(local) {
-		return local
-	}
-	if found, err := exec.LookPath("deno"); err == nil {
-		return found
-	}
-	return ""
-}
-
 func checkToolVersion(toolPath string, args []string) string {
-	if !FileExists(toolPath) {
+	if toolPath == "" || !FileExists(toolPath) {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -193,46 +314,68 @@ func checkToolVersion(toolPath string, args []string) string {
 	return ""
 }
 
+func ToolsStatus() map[string]any {
+	_ = EnsureProjectDirs()
+	formatRes := func(res ToolResolution, defaultPath string, optional bool) map[string]any {
+		display := DisplayPath(defaultPath)
+		if res.Exists {
+			display = DisplayPath(res.Path)
+		}
+		return map[string]any{
+			"exists":      res.Exists,
+			"path":        display,
+			"full_path":   res.Path,
+			"source":      res.Source,
+			"is_local":    res.IsLocal,
+			"custom_path": res.CustomPath,
+			"optional":    optional,
+		}
+	}
+	return map[string]any{
+		"yt_dlp":  formatRes(ResolveYtDlp(), DefaultYtDlpPath(), false),
+		"ffmpeg":  formatRes(ResolveFfmpeg(), DefaultFfmpegPath(), false),
+		"ffprobe": formatRes(ResolveFfprobe(), DefaultFfprobePath(), false),
+		"deno":    formatRes(ResolveDeno(), DefaultDenoPath(), true),
+		"bin_dir": BinDir(),
+	}
+}
+
 func EnvironmentStatus(includeVersions bool) map[string]any {
 	_ = EnsureProjectDirs()
 	result := make(map[string]any)
 
 	type toolSpec struct {
-		key  string
-		path string
-		args []string
+		key      string
+		res      ToolResolution
+		defPath  string
+		args     []string
+		optional bool
 	}
 	specs := []toolSpec{
-		{"yt_dlp", YtDlpPath(), []string{"--version"}},
-		{"ffmpeg", FfmpegPath(), []string{"-version"}},
-		{"ffprobe", FfprobePath(), []string{"-version"}},
+		{"yt_dlp", ResolveYtDlp(), DefaultYtDlpPath(), []string{"--version"}, false},
+		{"ffmpeg", ResolveFfmpeg(), DefaultFfmpegPath(), []string{"-version"}, false},
+		{"ffprobe", ResolveFfprobe(), DefaultFfprobePath(), []string{"-version"}, false},
+		{"deno", ResolveDeno(), DefaultDenoPath(), []string{"--version"}, true},
 	}
 	for _, s := range specs {
 		ver := ""
-		if includeVersions {
-			ver = checkToolVersion(s.path, s.args)
+		display := DisplayPath(s.defPath)
+		if s.res.Exists {
+			display = DisplayPath(s.res.Path)
+			if includeVersions {
+				ver = checkToolVersion(s.res.Path, s.args)
+			}
 		}
 		result[s.key] = map[string]any{
-			"exists":  FileExists(s.path),
-			"path":    DisplayPath(s.path),
-			"version": ver,
+			"exists":      s.res.Exists,
+			"path":        display,
+			"full_path":   s.res.Path,
+			"source":      s.res.Source,
+			"is_local":    s.res.IsLocal,
+			"custom_path": s.res.CustomPath,
+			"version":     ver,
+			"optional":    s.optional,
 		}
-	}
-
-	deno := FindDenoPath()
-	denoDisplay := DisplayPath(DenoPath())
-	denoVer := ""
-	if deno != "" {
-		denoDisplay = DisplayPath(deno)
-		if includeVersions {
-			denoVer = checkToolVersion(deno, []string{"--version"})
-		}
-	}
-	result["deno"] = map[string]any{
-		"exists":   deno != "",
-		"path":     denoDisplay,
-		"version":  denoVer,
-		"optional": true,
 	}
 
 	_, dlErr := EnsureWritableDirectory("Downloads")

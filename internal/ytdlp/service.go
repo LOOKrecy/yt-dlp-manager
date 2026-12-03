@@ -249,6 +249,9 @@ func validateAccess(ac accessConfig) error {
 }
 
 func appendAccessArgs(args []string, ac accessConfig) []string {
+	if ffRes := paths.ResolveFfmpeg(); ffRes.Exists && !ffRes.IsLocal {
+		args = append(args, "--ffmpeg-location", filepath.Dir(ffRes.Path))
+	}
 	if ac.DenoEnabled {
 		if denoPath := paths.FindDenoPath(); denoPath != "" {
 			args = append(args, "--js-runtimes", "deno:"+denoPath)
@@ -366,11 +369,11 @@ func ValidateDownloadRequest(req models.DownloadRequest) error {
 	if err := validateAccess(ac); err != nil {
 		return err
 	}
-	if !paths.FileExists(paths.YtDlpPath()) {
-		return errors.New("yt-dlp.exe не найден в папке bin")
+	if !paths.ResolveYtDlp().Exists {
+		return errors.New("yt-dlp.exe не найден (ни в папке bin, ни в PATH, ни по указанному пути)")
 	}
 	if req.SectionEnabled {
-		if !paths.FileExists(paths.FfmpegPath()) {
+		if !paths.ResolveFfmpeg().Exists {
 			return errors.New("ffmpeg.exe не найден: он нужен для загрузки фрагментов")
 		}
 		start, err := ParseTimeSeconds(req.SectionStart)
@@ -384,7 +387,7 @@ func ValidateDownloadRequest(req models.DownloadRequest) error {
 		if end <= start {
 			return errors.New("Конец фрагмента должен быть больше начала")
 		}
-		if req.SectionKeyframeFix && !paths.FileExists(paths.FfprobePath()) {
+		if req.SectionKeyframeFix && !paths.ResolveFfprobe().Exists {
 			return errors.New("ffprobe.exe не найден: он нужен для поиска первого ключевого кадра")
 		}
 	}
@@ -414,8 +417,8 @@ func BuildFormatCommand(req models.FormatRequest) ([]string, error) {
 	if err := validateAccess(ac); err != nil {
 		return nil, err
 	}
-	if !paths.FileExists(paths.YtDlpPath()) {
-		return nil, errors.New("yt-dlp.exe не найден в папке bin")
+	if !paths.ResolveYtDlp().Exists {
+		return nil, errors.New("yt-dlp.exe не найден (ни в папке bin, ни в PATH, ни по указанному пути)")
 	}
 	extra, err := SplitExtraArgs(req.ExtraArgs)
 	if err != nil {

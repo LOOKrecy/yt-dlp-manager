@@ -130,6 +130,21 @@ func TestKeyframeAndRecovery(t *testing.T) {
 		t.Errorf("expected NeedsKeyframeTrim=true for 1.25s")
 	}
 
+	pktJSON := `{"packets":[
+		{"pts_time":"96.042","flags":"K__"},
+		{"pts_time":"100.000","flags":"___"},
+		{"pts_time":"102.042","flags":"K__"},
+		{"pts_time":"108.042","flags":"K__"}
+	]}`
+	snapped, ok, err := FindNearestKeyframe(pktJSON, 100.5, 115.0)
+	if err != nil || !ok || snapped != 102.042 {
+		t.Fatalf("FindNearestKeyframe = (%v, %v, %v); want (102.042, true, nil)", snapped, ok, err)
+	}
+	snappedBeforeEnd, ok2, err2 := FindNearestKeyframe(pktJSON, 107.5, 108.0)
+	if err2 != nil || !ok2 || snappedBeforeEnd != 102.042 {
+		t.Fatalf("FindNearestKeyframe before end = (%v, %v, %v); want (102.042, true, nil)", snappedBeforeEnd, ok2, err2)
+	}
+
 	f429 := ClassifyFailure("downloading", 1, []string{"ERROR: HTTP Error 429: Too Many Requests", "Retry-After: 95"}, false)
 	if f429.Code != "http_429" || f429.RetryAfter != 95 {
 		t.Errorf("unexpected 429 classification: %+v", f429)

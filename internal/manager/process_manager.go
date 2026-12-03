@@ -1284,8 +1284,10 @@ func (pm *ProcessManager) finish(job *DownloadJob, status, reason, outputPath st
 	resMap := map[string]any{}
 
 	if outputPath != "" {
+		var mtime int64
 		if stat, err := os.Stat(outputPath); err == nil {
 			resultSize = stat.Size()
+			mtime = stat.ModTime().UnixNano()
 		}
 		ext := strings.ToLower(filepath.Ext(outputPath))
 		previewType := ""
@@ -1301,7 +1303,7 @@ func (pm *ProcessManager) finish(job *DownloadJob, status, reason, outputPath st
 			"size":         resultSize,
 			"status":       "Готово",
 			"preview_type": previewType,
-			"preview_url":  "/api/media?path=" + url.QueryEscape(outputPath),
+			"preview_url":  fmt.Sprintf("/api/media?path=%s&v=%d", url.QueryEscape(outputPath), mtime),
 		}
 	}
 
@@ -1315,6 +1317,7 @@ func (pm *ProcessManager) finish(job *DownloadJob, status, reason, outputPath st
 		job.result = resMap
 	}
 	reqCopy := job.request
+	resolvedFmt := strings.TrimSpace(job.resolvedFormat)
 	attemptsCopy := make([]models.AttemptRecord, len(job.attempts))
 	copy(attemptsCopy, job.attempts)
 	jobID := job.id
@@ -1335,6 +1338,22 @@ func (pm *ProcessManager) finish(job *DownloadJob, status, reason, outputPath st
 		errStr = reason
 	}
 
+	recordedFormat := strings.TrimSpace(reqCopy.SelectedFormat)
+	if recordedFormat == "" {
+		if resolvedFmt != "" {
+			recordedFormat = resolvedFmt
+		} else {
+			switch reqCopy.DownloadMode {
+			case "video":
+				recordedFormat = "bestvideo+bestaudio/best"
+			case "video_only":
+				recordedFormat = "bestvideo"
+			case "audio":
+				recordedFormat = "audio:" + reqCopy.AudioFormat
+			}
+		}
+	}
+
 	if err := store.AddHistory(models.HistoryEntry{
 		ID:               jobID,
 		JobID:            jobID,
@@ -1345,7 +1364,8 @@ func (pm *ProcessManager) finish(job *DownloadJob, status, reason, outputPath st
 		DownloadDir:      reqCopy.DownloadDir,
 		OutputFile:       outputPath,
 		Mode:             reqCopy.DownloadMode,
-		Format:           reqCopy.SelectedFormat,
+		Format:           recordedFormat,
+		ResolvedFormat:   resolvedFmt,
 		Status:           status,
 		Error:            errStr,
 		Reason:           reason,

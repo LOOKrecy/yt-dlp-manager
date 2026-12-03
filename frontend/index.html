@@ -382,7 +382,6 @@
               </span>
               <select id="settingsLangSelect"></select>
             </label>
-            <p class="hint-text" data-i18n="settings.language_note"></p>
           </div>
           <div>
             <label>
@@ -404,7 +403,10 @@
             <span data-i18n="settings.env_title">Окружение</span>
             <button type="button" class="help" data-help-key="tooltips.settings_env" data-help-section="help-settings">?</button>
           </h2>
-          <button id="refreshEnvBtn" class="small-btn" data-i18n="settings.refresh_env">Обновить статус</button>
+          <div class="actions">
+            <button id="openBinFromEnvBtn" type="button" class="small-btn" data-i18n="tool_setup.open_bin_btn">Открыть папку bin</button>
+            <button id="refreshEnvBtn" class="small-btn" data-i18n="settings.refresh_env">Обновить статус</button>
+          </div>
         </div>
         <div id="environment" class="env-grid"></div>
         <p class="download-links">
@@ -418,7 +420,7 @@
       <div class="card">
         <div class="card-head">
           <h2>
-            <span data-i18n="settings.tools_title">Инструменты и обновления</span>
+            <span data-i18n="settings.tools_title">Инструменты</span>
             <button type="button" class="help" data-help-key="tooltips.settings_tools" data-help-section="help-settings">?</button>
           </h2>
         </div>
@@ -427,8 +429,6 @@
           <button data-tool="ffmpeg-version" data-i18n="settings.tool_ffmpeg_ver">Версия ffmpeg</button>
           <button data-tool="deno-version" data-i18n="settings.tool_deno_ver">Версия Deno</button>
           <button data-tool="yt-dlp-update" class="primary" data-i18n="settings.tool_ytdlp_update">Обновить yt-dlp</button>
-          <button data-tool="project-check" data-i18n="settings.tool_project_check">Проверить обновление менеджера</button>
-          <button data-tool="project-update" data-i18n="settings.tool_project_update">Обновить менеджер (git pull)</button>
         </div>
         <div id="toolStatusBar" class="tool-status-bar idle">
           <span id="toolSpinner" class="mini-spinner hidden" aria-hidden="true"></span>
@@ -447,6 +447,22 @@
         </aside>
         <div class="help-content">
           <div class="card">
+            <div class="card-head">
+              <h2 data-i18n="help.about_title">О программе и обновления</h2>
+              <span class="badge-muted"><span data-i18n="help.version_label">Текущая версия:</span> <strong id="appVersionText">0.1.0</strong></span>
+            </div>
+            <div class="actions">
+              <button id="checkAppUpdateBtn" class="primary small-btn" type="button" data-i18n="help.check_updates">Проверить обновления</button>
+              <a id="releasesLink" class="link-btn" href="https://github.com/LOOKrecy/yt-dlp-manager/releases" target="_blank" rel="noreferrer" data-i18n="help.open_releases">Релизы на GitHub</a>
+            </div>
+            <div id="appUpdateStatus" class="tool-status-bar idle hidden">
+              <span id="appUpdateSpinner" class="mini-spinner hidden" aria-hidden="true"></span>
+              <span id="appUpdateText"></span>
+              <button id="appUpdateOpenBtn" type="button" class="primary small-btn hidden" data-i18n="help.update_download_btn">Открыть страницу релиза</button>
+            </div>
+          </div>
+
+          <div class="card">
             <h2 data-i18n="help.title">Справка по опциям приложения</h2>
             <p class="hint-text" data-i18n="help.intro"></p>
           </div>
@@ -464,38 +480,40 @@
         <h2 id="formatsTitle" data-i18n="modals.formats_title">Доступные форматы</h2>
         <button id="closeFormatsModal" type="button" class="icon-btn" data-i18n-aria="app.close">×</button>
       </div>
-      <div id="formatsLoading" class="loading"><div class="spinner"></div><p data-i18n="modals.formats_loading">Запрашиваю доступные форматы…</p></div>
-      <div id="formatsContent" class="hidden">
-        <p class="hint-text" data-i18n="modals.formats_hint"></p>
-        <div class="format-picker-summary">
-          <div><strong data-i18n="modals.picked_video">Видео / готовый:</strong> <span id="pickedVideoFormat">—</span></div>
-          <div><strong data-i18n="modals.picked_audio">Аудио:</strong> <span id="pickedAudioFormat">—</span></div>
+      <div class="modal-body">
+        <div id="formatsLoading" class="loading"><div class="spinner"></div><p data-i18n="modals.formats_loading">Запрашиваю доступные форматы…</p></div>
+        <div id="formatsContent" class="hidden">
+          <p class="hint-text" data-i18n="modals.formats_hint"></p>
+          <div class="format-picker-summary">
+            <div><strong data-i18n="modals.picked_video">Видео / готовый:</strong> <span id="pickedVideoFormat">—</span></div>
+            <div><strong data-i18n="modals.picked_audio">Аудио:</strong> <span id="pickedAudioFormat">—</span></div>
+          </div>
+          <div class="table-wrap formats-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="modals.col_type">Тип</th>
+                  <th data-i18n="modals.col_id">ID</th>
+                  <th data-i18n="modals.col_ext">Контейнер</th>
+                  <th data-i18n="modals.col_res">Разрешение / FPS</th>
+                  <th data-i18n="modals.col_codecs">Кодеки</th>
+                  <th data-i18n="modals.col_track">Язык / дорожка</th>
+                  <th data-i18n="modals.col_proto">Протокол</th>
+                  <th data-i18n="modals.col_size">Размер</th>
+                </tr>
+              </thead>
+              <tbody id="formatsBody"></tbody>
+            </table>
+          </div>
+          <label><span class="field-label" data-i18n="modals.final_format">Итоговый формат для -f</span> <input id="formatFieldMirror" type="text"></label>
+          <div class="actions">
+            <button id="useFormatBtn" class="primary" data-i18n="modals.use_format">Использовать выбранный формат</button>
+          </div>
+          <details style="margin-top:.6rem;"><summary data-i18n="modals.diag_summary">Диагностика получения форматов</summary>
+            <label><span class="field-label" data-i18n="modals.diag_command">Команда получения форматов</span> <input id="formatCommandLine" readonly></label>
+            <pre id="rawFormats" class="raw-output"></pre>
+          </details>
         </div>
-        <div class="table-wrap formats-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th data-i18n="modals.col_type">Тип</th>
-                <th data-i18n="modals.col_id">ID</th>
-                <th data-i18n="modals.col_ext">Контейнер</th>
-                <th data-i18n="modals.col_res">Разрешение / FPS</th>
-                <th data-i18n="modals.col_codecs">Кодеки</th>
-                <th data-i18n="modals.col_track">Язык / дорожка</th>
-                <th data-i18n="modals.col_proto">Протокол</th>
-                <th data-i18n="modals.col_size">Размер</th>
-              </tr>
-            </thead>
-            <tbody id="formatsBody"></tbody>
-          </table>
-        </div>
-        <label><span class="field-label" data-i18n="modals.final_format">Итоговый формат для -f</span> <input id="formatFieldMirror" type="text"></label>
-        <div class="actions">
-          <button id="useFormatBtn" class="primary" data-i18n="modals.use_format">Использовать выбранный формат</button>
-        </div>
-        <details><summary data-i18n="modals.diag_summary">Диагностика получения форматов</summary>
-          <label><span class="field-label" data-i18n="modals.diag_command">Команда получения форматов</span> <input id="formatCommandLine" readonly></label>
-          <pre id="rawFormats" class="raw-output"></pre>
-        </details>
       </div>
     </div>
   </div>
@@ -508,11 +526,117 @@
         <h2 id="resultModalTitle" data-i18n="modals.preview_title">Предпросмотр результата</h2>
         <button id="closeResultModal" type="button" class="icon-btn" data-i18n-aria="app.close">×</button>
       </div>
-      <dl id="resultModalInfo" class="result-info"></dl>
-      <div id="resultModalPreview"></div>
-      <div class="actions" style="margin-top:.75rem;">
-        <button id="modalOpenFileBtn" data-i18n="results.open_file">Открыть</button>
-        <button id="modalOpenFolderBtn" data-i18n="results.open_folder">Папка</button>
+      <div class="modal-body">
+        <dl id="resultModalInfo" class="result-info"></dl>
+        <div id="resultModalPreview" class="preview-media-wrap"></div>
+      </div>
+      <div class="modal-footer actions">
+        <button id="modalTrimBtn" class="primary hidden" type="button" data-i18n="results.trim">Обрезать</button>
+        <button id="modalOpenFileBtn" type="button" data-i18n="results.open_file">Открыть</button>
+        <button id="modalOpenFolderBtn" type="button" data-i18n="results.open_folder">Папка</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- VIDEO TRIMMER MODAL -->
+  <div id="trimModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="trimModalTitle">
+    <div class="modal-backdrop" data-close-modal="trimModal"></div>
+    <div class="modal-card modal-preview">
+      <div class="modal-header">
+        <h2 id="trimModalTitle" data-i18n="trim.title">Обрезка видео</h2>
+        <button id="closeTrimModal" type="button" class="icon-btn" data-i18n-aria="app.close">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="trimFileName" class="trim-filename"></div>
+        <div id="trimLoading" class="loading hidden"><div class="spinner"></div><p data-i18n="trim.loading_meta">Загрузка параметров видео…</p></div>
+        <div id="trimEditorBody">
+          <div class="preview-media-wrap">
+            <video id="trimVideo" controls preload="metadata"></video>
+          </div>
+          <div class="trim-timeline-wrap">
+            <div class="dual-range">
+              <div class="dual-range-track"></div>
+              <div id="trimRangeHighlight" class="dual-range-highlight"></div>
+              <input id="trimSliderStart" type="range" min="0" max="100" step="0.05" value="0">
+              <input id="trimSliderEnd" type="range" min="0" max="100" step="0.05" value="100">
+            </div>
+            <div class="trim-controls-row">
+              <div class="trim-time-box">
+                <label class="field-label" for="trimStartInput" data-i18n="trim.start_label">Начало</label>
+                <div class="input-row">
+                  <input id="trimStartInput" type="text" class="mono-input" value="00:00:00.000">
+                  <button id="trimSetStartNowBtn" type="button" class="small-btn" data-i18n="trim.set_start_now">[ Из текущей позиции</button>
+                </div>
+              </div>
+              <div class="trim-time-box">
+                <label class="field-label" for="trimEndInput" data-i18n="trim.end_label">Конец</label>
+                <div class="input-row">
+                  <input id="trimEndInput" type="text" class="mono-input" value="00:00:00.000">
+                  <button id="trimSetEndNowBtn" type="button" class="small-btn" data-i18n="trim.set_end_now">Из текущей позиции ]</button>
+                </div>
+              </div>
+            </div>
+            <div id="trimDurationSummary" class="trim-summary"></div>
+            <p class="hint-text" data-i18n="trim.note"></p>
+            <div id="trimBusyBar" class="tool-status-bar running hidden">
+              <span class="mini-spinner" aria-hidden="true"></span>
+              <span data-i18n="trim.working">Выполняется обрезка без перекодирования…</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer actions">
+        <button id="trimApplyBtn" class="primary" type="button" data-i18n="trim.apply">Обрезать и сохранить</button>
+        <button id="trimCancelBtn" type="button" data-i18n="trim.cancel">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MISSING EXTERNAL TOOL SETUP MODAL -->
+  <div id="toolSetupModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="toolSetupTitle">
+    <div class="modal-backdrop" data-close-modal="toolSetupModal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="toolSetupTitle"></h2>
+        <button id="closeToolSetupModal" type="button" class="icon-btn" data-i18n-aria="app.close">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="toolSetupDesc" class="modal-lead"></p>
+        <p class="hint-text" data-i18n="tool_setup.question"></p>
+        <div id="toolSetupActions" class="actions" style="margin-top:.7rem;">
+          <button id="toolSetupLocateBtn" class="primary" type="button" data-i18n="tool_setup.locate_btn">Указать расположение программы…</button>
+          <button id="toolSetupLocateProbeBtn" class="hidden" type="button" data-i18n="tool_setup.locate_ffprobe_btn">Указать ffprobe.exe…</button>
+          <button id="toolSetupDownloadBtn" type="button" data-i18n="tool_setup.download_toggle_btn">Скачать из интернета</button>
+        </div>
+        <div id="toolSetupDownloadBox" class="tool-download-box hidden">
+          <div id="toolSetupInstructions" class="tool-instructions"></div>
+          <p class="path-text"><a id="toolSetupUrlLink" href="#" target="_blank" rel="noreferrer"></a></p>
+          <div class="actions">
+            <button id="toolSetupOpenUrlBtn" class="primary small-btn" type="button" data-i18n="tool_setup.open_download_url">Открыть страницу загрузки</button>
+            <button id="toolSetupOpenBinBtn" class="small-btn" type="button" data-i18n="tool_setup.open_bin_btn">Открыть папку bin</button>
+            <button id="toolSetupRecheckBtn" class="small-btn" type="button" data-i18n="tool_setup.recheck_btn">Проверить снова</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer actions">
+        <button id="toolSetupLaterBtn" type="button" data-i18n="tool_setup.later_btn">Позже</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GENERIC CONFIRMATION MODAL -->
+  <div id="confirmModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="confirmTitle"></h2>
+      </div>
+      <div class="modal-body">
+        <p id="confirmBody" class="modal-lead"></p>
+      </div>
+      <div class="modal-footer actions">
+        <button id="confirmOkBtn" class="primary" type="button" data-i18n="confirm.confirm_btn">Продолжить</button>
+        <button id="confirmCancelBtn" type="button" data-i18n="confirm.cancel_btn">Отмена</button>
       </div>
     </div>
   </div>
@@ -524,10 +648,12 @@
       <div class="modal-header">
         <h2 id="conflictTitle" data-i18n="modals.conflict_title">Файл уже существует</h2>
       </div>
-      <p data-i18n="modals.conflict_desc">В папке сохранения уже есть файл:</p>
-      <p id="conflictPath" class="path-text"></p>
-      <p data-i18n="modals.conflict_choose">Выберите действие для новой загрузки.</p>
-      <div class="actions">
+      <div class="modal-body">
+        <p data-i18n="modals.conflict_desc">В папке сохранения уже есть файл:</p>
+        <p id="conflictPath" class="path-text"></p>
+        <p data-i18n="modals.conflict_choose">Выберите действие для новой загрузки.</p>
+      </div>
+      <div class="modal-footer actions">
         <button id="conflictRenameBtn" class="primary" data-i18n="modals.conflict_rename">Переименовать новый файл</button>
         <button id="conflictOverwriteBtn" class="danger" data-i18n="modals.conflict_overwrite">Перезаписать старый</button>
         <button id="conflictCancelBtn" data-i18n="modals.conflict_cancel">Отмена</button>
@@ -542,8 +668,10 @@
       <div class="modal-header">
         <h2 id="resumeTitle" data-i18n="modals.resume_title">Найдена незавершённая загрузка</h2>
       </div>
-      <p id="resumeMessage"></p>
-      <div id="resumeActions" class="actions"></div>
+      <div class="modal-body">
+        <p id="resumeMessage"></p>
+      </div>
+      <div id="resumeActions" class="modal-footer actions"></div>
     </div>
   </div>
 

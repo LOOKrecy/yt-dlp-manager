@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +29,13 @@ import (
 	"yt-dlp-manager/internal/store"
 	"yt-dlp-manager/internal/ytdlp"
 )
+
+const (
+	appRepositoryURL    = "https://github.com/LOOKrecy/yt-dlp-manager"
+	appLatestReleaseAPI = "https://api.github.com/repos/LOOKrecy/yt-dlp-manager/releases/latest"
+)
+
+var versionDigitsRe = regexp.MustCompile(`\d+`)
 
 type App struct {
 	ctx     context.Context
@@ -44,11 +54,59 @@ func (a *App) startup(ctx context.Context) {
 	a.manager.Configure(cfg.MaxConcurrent)
 	_ = paths.EnvironmentStatus(false)
 
+	a.fitWindowToScreen(ctx)
+
 	a.manager.SetEventSink(func(eventType string, payload map[string]any) {
 		if a.ctx != nil {
 			wailsRuntime.EventsEmit(a.ctx, eventType, payload)
 		}
 	})
+}
+
+func (a *App) fitWindowToScreen(ctx context.Context) {
+	screens, err := wailsRuntime.ScreenGetAll(ctx)
+	if err != nil || len(screens) == 0 {
+		return
+	}
+	targetScreen := screens[0]
+	for _, sc := range screens {
+		if sc.IsCurrent || sc.IsPrimary {
+			targetScreen = sc
+			if sc.IsCurrent {
+				break
+			}
+		}
+	}
+	sw := targetScreen.Size.Width
+	sh := targetScreen.Size.Height
+	if sw <= 0 || sh <= 0 {
+		return
+	}
+	maxW := sw - 48
+	maxH := sh - 88
+	if maxW < 640 {
+		maxW = sw
+	}
+	if maxH < 480 {
+		maxH = sh
+	}
+	w, h := 1240, 800
+	if w > maxW {
+		w = maxW
+	}
+	if h > maxH {
+		h = maxH
+	}
+	minW, minH := 720, 520
+	if minW > maxW {
+		minW = maxW
+	}
+	if minH > maxH {
+		minH = maxH
+	}
+	wailsRuntime.WindowSetMinSize(ctx, minW, minH)
+	wailsRuntime.WindowSetSize(ctx, w, h)
+	wailsRuntime.WindowCenter(ctx)
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -59,6 +117,116 @@ func (a *App) emitEvent(eventType string, payload map[string]any) {
 	if a.ctx != nil {
 		wailsRuntime.EventsEmit(a.ctx, eventType, payload)
 	}
+}
+
+func (a *App) GetAppVersion() string {
+	v := strings.TrimSpace(embeddedVersion)
+	if v == "" {
+		return "0.1.0"
+	}
+	return v
+}
+
+func versionParts(v string) []int {
+	cleaned := strings.TrimLeft(strings.TrimSpace(v), "vV")
+	matches := versionDigitsRe.FindAllString(cleaned, -1)
+	parts := make([]int, 0, len(matches))
+	for _, m := range matches {
+		n, err := strconv.Atoi(m)
+		if err == nil {
+			parts = append(parts, n)
+		}
+	}
+	return parts
+}
+
+func isNewerVersion(remote, local string) bool {
+	rp := versionParts(remote)
+	lp := versionParts(local)
+	if len(rp) == 0 || len(lp) == 0 {
+		return false
+	}
+	width := len(rp)
+	if len(lp) > width {
+		width = len(lp)
+	}
+	for i := 0; i < width; i++ {
+		rv, lv := 0, 0
+		if i < len(rp) {
+			rv = rp[i]
+		}
+		if i < len(lp) {
+			lv = lp[i]
+		}
+		if rv != lv {
+			return rv > lv
+		}
+	}
+	return false
+}
+
+func (a *App) CheckAppUpdate() models.AppUpdateResponse {
+	current := a.GetAppVersion()
+	resp := models.AppUpdateResponse{
+		CurrentVersion: current,
+		RepositoryURL:  appRepositoryURL,
+		ReleaseURL:     appRepositoryURL + "/releases",
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, appLatestReleaseAPI, nil)
+	if err != nil {
+		resp.Error = err.Error()
+		return resp
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "yt-dlp-manager/"+current)
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	httpResp, err := client.Do(req)
+	if err != nil {
+		resp.Error = err.Error()
+		return resp
+	}
+	defer httpResp.Body.Close()
+
+	if httpResp.StatusCode == http.StatusNotFound {
+		resp.NoReleases = true
+		return resp
+	}
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		resp.Error = fmt.Sprintf("GitHub API HTTP %d", httpResp.StatusCode)
+		return resp
+	}
+
+	var release struct {
+		TagName     string `json:"tag_name"`
+		Name        string `json:"name"`
+		HTMLURL     string `json:"html_url"`
+		PublishedAt string `json:"published_at"`
+	}
+	if err := json.NewDecoder(io.LimitReader(httpResp.Body, 1<<20)).Decode(&release); err != nil {
+		resp.Error = err.Error()
+		return resp
+	}
+
+	latest := strings.TrimSpace(release.TagName)
+	if latest == "" {
+		latest = strings.TrimSpace(release.Name)
+	}
+	if latest == "" {
+		resp.NoReleases = true
+		return resp
+	}
+	resp.LatestVersion = latest
+	if release.HTMLURL != "" {
+		resp.ReleaseURL = release.HTMLURL
+	}
+	resp.PublishedAt = release.PublishedAt
+	resp.UpdateAvailable = isNewerVersion(latest, current)
+	return resp
 }
 
 func (a *App) GetConfig() models.ConfigResponse {
@@ -74,6 +242,125 @@ func (a *App) SaveConfig(cfg models.AppConfig) (models.ConfigResponse, error) {
 		return models.ConfigResponse{}, err
 	}
 	a.manager.Configure(cfg.MaxConcurrent)
+	return models.ConfigResponse{
+		Config:  cfg,
+		Notices: store.Notices(),
+	}, nil
+}
+
+func (a *App) CheckToolsStatus() map[string]any {
+	return paths.ToolsStatus()
+}
+
+func (a *App) OpenBinFolder() error {
+	_ = paths.EnsureProjectDirs()
+	return paths.OpenWithSystem(paths.BinDir())
+}
+
+func (a *App) SelectToolExecutable(toolKey string) (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("Окно приложения ещё не инициализировано")
+	}
+	cfg := store.LoadConfig()
+	isEN := cfg.Language == "en"
+
+	var exePattern, title string
+	switch toolKey {
+	case "yt_dlp":
+		exePattern = "yt-dlp*.exe;*.exe"
+		title = "Укажите расположение yt-dlp.exe"
+		if isEN {
+			title = "Locate yt-dlp.exe"
+		}
+	case "ffmpeg":
+		exePattern = "ffmpeg*.exe;*.exe"
+		title = "Укажите расположение ffmpeg.exe"
+		if isEN {
+			title = "Locate ffmpeg.exe"
+		}
+	case "ffprobe":
+		exePattern = "ffprobe*.exe;*.exe"
+		title = "Укажите расположение ffprobe.exe"
+		if isEN {
+			title = "Locate ffprobe.exe"
+		}
+	case "deno":
+		exePattern = "deno*.exe;*.exe"
+		title = "Укажите расположение deno.exe"
+		if isEN {
+			title = "Locate deno.exe"
+		}
+	default:
+		return "", fmt.Errorf("Неизвестный инструмент: %s", toolKey)
+	}
+
+	allLabel := "Все файлы (*.*)"
+	if isEN {
+		allLabel = "All files (*.*)"
+	}
+
+	selected, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title:            title,
+		DefaultDirectory: paths.BinDir(),
+		Filters: []wailsRuntime.FileFilter{
+			{DisplayName: "Executable (" + exePattern + ")", Pattern: exePattern},
+			{DisplayName: allLabel, Pattern: "*.*"},
+		},
+	})
+	if err != nil || strings.TrimSpace(selected) == "" {
+		return "", err
+	}
+	if !paths.FileExists(selected) {
+		return "", fmt.Errorf("Файл не найден: %s", selected)
+	}
+
+	switch toolKey {
+	case "yt_dlp":
+		cfg.YtDlpPath = selected
+	case "ffmpeg":
+		cfg.FfmpegPath = selected
+		// Auto-detect sibling ffprobe.exe in the same directory if ffprobe is missing.
+		if !paths.ResolveFfprobe().Exists {
+			sibling := filepath.Join(filepath.Dir(selected), "ffprobe.exe")
+			if paths.FileExists(sibling) {
+				cfg.FfprobePath = sibling
+			}
+		}
+	case "ffprobe":
+		cfg.FfprobePath = selected
+		if !paths.ResolveFfmpeg().Exists {
+			sibling := filepath.Join(filepath.Dir(selected), "ffmpeg.exe")
+			if paths.FileExists(sibling) {
+				cfg.FfmpegPath = sibling
+			}
+		}
+	case "deno":
+		cfg.DenoPath = selected
+	}
+
+	if err := store.SaveConfig(cfg); err != nil {
+		return "", err
+	}
+	return selected, nil
+}
+
+func (a *App) ClearToolPath(toolKey string) (models.ConfigResponse, error) {
+	cfg := store.LoadConfig()
+	switch toolKey {
+	case "yt_dlp":
+		cfg.YtDlpPath = ""
+	case "ffmpeg":
+		cfg.FfmpegPath = ""
+	case "ffprobe":
+		cfg.FfprobePath = ""
+	case "deno":
+		cfg.DenoPath = ""
+	default:
+		return models.ConfigResponse{}, fmt.Errorf("Неизвестный инструмент: %s", toolKey)
+	}
+	if err := store.SaveConfig(cfg); err != nil {
+		return models.ConfigResponse{}, err
+	}
 	return models.ConfigResponse{
 		Config:  cfg,
 		Notices: store.Notices(),
@@ -151,14 +438,14 @@ func (a *App) GetEnvironment(includeVersions bool) map[string]any {
 }
 
 func (a *App) GetImpersonateTargets() models.ImpersonateTargetsResponse {
-	ytPath := paths.YtDlpPath()
-	if !paths.FileExists(ytPath) {
+	ytRes := paths.ResolveYtDlp()
+	if !ytRes.Exists {
 		return models.ImpersonateTargetsResponse{Targets: ytdlp.FallbackImpersonateTargets, Fallback: true}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	cmd := procutil.CommandContext(ctx, ytPath, "--list-impersonate-targets")
+	cmd := procutil.CommandContext(ctx, ytRes.Path, "--list-impersonate-targets")
 	out, err := cmd.Output()
 	if err != nil {
 		return models.ImpersonateTargetsResponse{Targets: ytdlp.FallbackImpersonateTargets, Fallback: true}
@@ -327,8 +614,21 @@ func (a *App) StartDownload(req models.DownloadRequest) (models.StartDownloadRes
 		}
 	}
 
+	existing := store.LoadConfig()
 	cfg := req.AppConfig
 	cfg.LastURL = req.URL
+	if cfg.YtDlpPath == "" {
+		cfg.YtDlpPath = existing.YtDlpPath
+	}
+	if cfg.FfmpegPath == "" {
+		cfg.FfmpegPath = existing.FfmpegPath
+	}
+	if cfg.FfprobePath == "" {
+		cfg.FfprobePath = existing.FfprobePath
+	}
+	if cfg.DenoPath == "" {
+		cfg.DenoPath = existing.DenoPath
+	}
 	_ = store.SaveConfig(cfg)
 	a.manager.Configure(cfg.MaxConcurrent)
 
@@ -431,15 +731,25 @@ func (a *App) GetAvailableResults() models.AvailableResultsResponse {
 			previewType = "video"
 		}
 
+		ver := stat.ModTime().UnixNano()
 		thumbURL := ""
 		if isVideo {
-			thumbURL = "/api/thumb?path=" + url.QueryEscape(resolved)
+			thumbURL = fmt.Sprintf("/api/thumb?path=%s&v=%d", url.QueryEscape(resolved), ver)
 		}
 
 		fileName := filepath.Base(resolved)
 		title := strings.TrimSpace(entry.Title)
 		if title == "" {
 			title = ytdlp.TemplateNameFromPath(resolved)
+		}
+
+		fmtDisplay := entry.Format
+		if entry.ResolvedFormat != "" && entry.ResolvedFormat != entry.Format {
+			if fmtDisplay != "" {
+				fmtDisplay = fmtDisplay + " (" + entry.ResolvedFormat + ")"
+			} else {
+				fmtDisplay = entry.ResolvedFormat
+			}
 		}
 
 		items = append(items, models.AvailableResultItem{
@@ -451,10 +761,10 @@ func (a *App) GetAvailableResults() models.AvailableResultsResponse {
 			Size:         stat.Size(),
 			Datetime:     entry.Datetime,
 			Mode:         entry.Mode,
-			Format:       entry.Format,
+			Format:       fmtDisplay,
 			URL:          entry.URL,
 			PreviewType:  previewType,
-			PreviewURL:   "/api/media?path=" + url.QueryEscape(resolved),
+			PreviewURL:   fmt.Sprintf("/api/media?path=%s&v=%d", url.QueryEscape(resolved), ver),
 			ThumbnailURL: thumbURL,
 			IsVideo:      isVideo,
 			IsAudio:      isAudio,
@@ -462,6 +772,185 @@ func (a *App) GetAvailableResults() models.AvailableResultsResponse {
 	}
 
 	return models.AvailableResultsResponse{Items: items}
+}
+
+func (a *App) ProbeMediaInfo(targetPath string) (models.MediaProbeResponse, error) {
+	resolved := paths.ResolveUserPath(targetPath, "")
+	stat, err := os.Stat(resolved)
+	if err != nil || stat.IsDir() {
+		return models.MediaProbeResponse{}, fmt.Errorf("Файл не найден: %s", resolved)
+	}
+	probeRes := paths.ResolveFfprobe()
+	if !probeRes.Exists {
+		return models.MediaProbeResponse{}, errors.New("ffprobe.exe не найден")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cmd := procutil.CommandContext(
+		ctx,
+		probeRes.Path,
+		"-v", "error",
+		"-show_entries", "format=duration,size:stream=codec_type,width,height",
+		"-of", "json",
+		resolved,
+	)
+	out, runErr := cmd.Output()
+	if runErr != nil {
+		return models.MediaProbeResponse{}, fmt.Errorf("Не удалось получить метаданные видео: %v", runErr)
+	}
+
+	var parsed struct {
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+		Streams []struct {
+			CodecType string `json:"codec_type"`
+			Width     int    `json:"width"`
+			Height    int    `json:"height"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		return models.MediaProbeResponse{}, fmt.Errorf("Некорректный ответ ffprobe: %v", err)
+	}
+
+	dur, _ := strconv.ParseFloat(strings.TrimSpace(parsed.Format.Duration), 64)
+	resp := models.MediaProbeResponse{
+		Duration: dur,
+		Size:     stat.Size(),
+	}
+	for _, st := range parsed.Streams {
+		if st.CodecType == "video" {
+			resp.HasVideo = true
+			resp.Width = st.Width
+			resp.Height = st.Height
+			break
+		}
+	}
+	return resp, nil
+}
+
+func (a *App) TrimVideo(req models.TrimVideoRequest) (models.TrimVideoResponse, error) {
+	resolved := paths.ResolveUserPath(req.FilePath, "")
+	if !paths.FileExists(resolved) {
+		return models.TrimVideoResponse{}, fmt.Errorf("Файл не найден: %s", resolved)
+	}
+	if !paths.ResolveFfmpeg().Exists {
+		return models.TrimVideoResponse{}, errors.New("ffmpeg.exe не найден")
+	}
+	if !paths.ResolveFfprobe().Exists {
+		return models.TrimVideoResponse{}, errors.New("ffprobe.exe не найден")
+	}
+	if req.StartSeconds < 0 {
+		req.StartSeconds = 0
+	}
+	if req.EndSeconds <= req.StartSeconds+0.05 {
+		return models.TrimVideoResponse{}, errors.New("Конец фрагмента должен быть больше начала")
+	}
+
+	// 1. Align start to nearest keyframe strictly before endSeconds
+	effectiveStart := req.StartSeconds
+	if req.StartSeconds > 0 {
+		kfCtx, kfCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		kfCmdArgs := ytdlp.BuildKeyframeWindowProbeCommand(resolved, req.StartSeconds)
+		kfCmd := procutil.CommandContext(kfCtx, kfCmdArgs[0], kfCmdArgs[1:]...)
+		kfOut, kfErr := kfCmd.Output()
+		kfCancel()
+		if kfErr == nil {
+			if snapped, ok, parseErr := ytdlp.FindNearestKeyframe(procutil.DecodeProcessOutput(kfOut), req.StartSeconds, req.EndSeconds); parseErr == nil && ok {
+				effectiveStart = snapped
+			}
+		}
+	}
+
+	durationSec := req.EndSeconds - effectiveStart
+	if durationSec < 0.05 {
+		return models.TrimVideoResponse{}, errors.New("Слишком короткий интервал после выравнивания по ключевому кадру")
+	}
+
+	// 2. Lossless copy into temporary file in the same directory
+	dir := filepath.Dir(resolved)
+	ext := filepath.Ext(resolved)
+	stem := strings.TrimSuffix(filepath.Base(resolved), ext)
+	tmpPath := filepath.Join(dir, fmt.Sprintf("%s.trim-%d%s", stem, time.Now().UnixNano(), ext))
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	trimCtx, trimCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer trimCancel()
+
+	trimArgs := ytdlp.BuildLosslessTrimCommand(resolved, effectiveStart, durationSec, tmpPath)
+	trimCmd := procutil.CommandContext(trimCtx, trimArgs[0], trimArgs[1:]...)
+	if trimOut, err := trimCmd.CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(procutil.DecodeProcessOutput(trimOut))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return models.TrimVideoResponse{}, fmt.Errorf("Ошибка обрезки ffmpeg: %s", msg)
+	}
+
+	tmpStat, statErr := os.Stat(tmpPath)
+	if statErr != nil || tmpStat.Size() == 0 {
+		return models.TrimVideoResponse{}, errors.New("Обрезанный файл пуст или не создан")
+	}
+
+	// 3. Verify first decoded I-frame in output; if leading non-key frames remain, trim cleanly to first I-frame
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	probeArgs := ytdlp.BuildFrameProbeCommand(tmpPath)
+	probeCmd := procutil.CommandContext(probeCtx, probeArgs[0], probeArgs[1:]...)
+	probeOut, probeErr := probeCmd.Output()
+	probeCancel()
+	if probeErr == nil {
+		if firstTS, _, err := ytdlp.FindFirstDecodedKeyframe(procutil.DecodeProcessOutput(probeOut)); err == nil && ytdlp.NeedsKeyframeTrim(firstTS) {
+			fixArgs, fixTmp := ytdlp.BuildKeyframeTrimCommand(tmpPath, *firstTS)
+			defer func() { _ = os.Remove(fixTmp) }()
+			fixCtx, fixCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			fixCmd := procutil.CommandContext(fixCtx, fixArgs[0], fixArgs[1:]...)
+			fixErr := fixCmd.Run()
+			fixCancel()
+			if fixErr == nil {
+				if fixStat, sErr := os.Stat(fixTmp); sErr == nil && fixStat.Size() > 0 {
+					_ = os.Rename(fixTmp, tmpPath)
+					effectiveStart += *firstTS
+				}
+			}
+		}
+	}
+
+	// 4. Atomically replace original file (short retries in case AV/indexer holds a brief lock)
+	var replaceErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		replaceErr = os.Rename(tmpPath, resolved)
+		if replaceErr == nil {
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if replaceErr != nil {
+		return models.TrimVideoResponse{}, fmt.Errorf("Не удалось перезаписать исходный файл (возможно, он открыт в другой программе): %v", replaceErr)
+	}
+
+	newStat, _ := os.Stat(resolved)
+	var newSize, mtime int64
+	if newStat != nil {
+		newSize = newStat.Size()
+		mtime = newStat.ModTime().UnixNano()
+	}
+	newDur := req.EndSeconds - effectiveStart
+	if info, err := a.ProbeMediaInfo(resolved); err == nil && info.Duration > 0 {
+		newDur = info.Duration
+	}
+
+	return models.TrimVideoResponse{
+		Success:        true,
+		File:           resolved,
+		Size:           newSize,
+		Duration:       newDur,
+		EffectiveStart: effectiveStart,
+		EffectiveEnd:   req.EndSeconds,
+		PreviewURL:     fmt.Sprintf("/api/media?path=%s&v=%d", url.QueryEscape(resolved), mtime),
+		ThumbnailURL:   fmt.Sprintf("/api/thumb?path=%s&v=%d", url.QueryEscape(resolved), mtime),
+	}, nil
 }
 
 func (a *App) ClearHistory() models.ActionResponse {
@@ -575,35 +1064,27 @@ func splitToolLines(data []byte, atEOF bool) (advance int, token []byte, err err
 
 func (a *App) RunTool(action string) (models.ToolResponse, error) {
 	var command []string
-	checkBinary := false
+	var res paths.ToolResolution
 
 	switch action {
 	case "yt-dlp-version":
-		command = []string{paths.YtDlpPath(), "--version"}
-		checkBinary = true
+		res = paths.ResolveYtDlp()
+		command = []string{res.Path, "--version"}
 	case "ffmpeg-version":
-		command = []string{paths.FfmpegPath(), "-version"}
-		checkBinary = true
+		res = paths.ResolveFfmpeg()
+		command = []string{res.Path, "-version"}
 	case "deno-version":
-		deno := paths.FindDenoPath()
-		if deno == "" {
-			deno = paths.DenoPath()
-		}
-		command = []string{deno, "--version"}
-		checkBinary = true
+		res = paths.ResolveDeno()
+		command = []string{res.Path, "--version"}
 	case "yt-dlp-update":
-		command = []string{paths.YtDlpPath(), "-U"}
-		checkBinary = true
-	case "project-check":
-		command = []string{"git", "fetch", "--quiet"}
-	case "project-update":
-		command = []string{"git", "pull", "--ff-only"}
+		res = paths.ResolveYtDlp()
+		command = []string{res.Path, "-U"}
 	default:
 		return models.ToolResponse{}, fmt.Errorf("Неизвестное действие: %s", action)
 	}
 
-	if checkBinary && !paths.FileExists(command[0]) {
-		return models.ToolResponse{}, fmt.Errorf("Инструмент не найден: %s", command[0])
+	if !res.Exists {
+		return models.ToolResponse{}, fmt.Errorf("Инструмент не найден для действия: %s", action)
 	}
 
 	quotedCmd := ytdlp.QuoteCommand(command)
@@ -666,26 +1147,6 @@ func (a *App) RunTool(action string) (models.ToolResponse, error) {
 	code := 0
 	if runErr != nil {
 		code = exitCode(runErr)
-	}
-
-	if action == "project-check" && code == 0 {
-		cmpCtx, cmpCancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cmpCancel()
-		cmpCmd := procutil.CommandContext(cmpCtx, "git", "rev-list", "--count", "HEAD..@{upstream}")
-		cmpCmd.Dir = paths.ProjectRoot()
-		cmpOut, _ := cmpCmd.Output()
-		count := strings.TrimSpace(procutil.DecodeProcessOutput(cmpOut))
-		if count == "" {
-			count = "?"
-		}
-		summaryLine := "HEAD..@{upstream}: " + count
-		outputLines = append(outputLines, summaryLine)
-		a.emitEvent("tool_log", map[string]any{
-			"stage":  "line",
-			"action": action,
-			"line":   summaryLine,
-		})
-		a.manager.Emit("log", summaryLine, "", nil)
 	}
 
 	a.emitEvent("tool_log", map[string]any{

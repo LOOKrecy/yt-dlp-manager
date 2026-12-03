@@ -112,6 +112,7 @@
     "count": "Files: {count}",
     "empty": "No available downloaded files found. Deleted or moved files are automatically hidden.",
     "play": "Play",
+    "trim": "Trim",
     "open_file": "Open",
     "open_folder": "Folder",
     "preview_hint": "Click a thumbnail or title to open the built-in player (volume is remembered).",
@@ -124,6 +125,21 @@
     "audio_badge": "Audio",
     "video_badge": "Video"
   },
+  "trim": {
+    "title": "Trim Video",
+    "start_label": "Start",
+    "end_label": "End",
+    "set_start_now": "[ Use current time",
+    "set_end_now": "Use current time ]",
+    "selected_duration": "Selected: {dur} (of {total})",
+    "note": "Trimming is lossless (no re-encoding) and overwrites the original file. The start is automatically aligned to the nearest keyframe.",
+    "apply": "Trim & Save",
+    "cancel": "Cancel",
+    "working": "Trimming losslessly…",
+    "done": "Video trimmed ({size})",
+    "invalid_range": "End time must be greater than start time",
+    "loading_meta": "Loading video metadata…"
+  },
   "history": {
     "title": "Download History",
     "clear": "Clear history",
@@ -135,12 +151,12 @@
     "col_status": "Status",
     "col_actions": "Actions",
     "repeat": "Repeat",
+    "pick_formats": "Formats",
     "empty": "History is empty."
   },
   "settings": {
     "app_title": "Application Settings",
     "language_label": "Interface language",
-    "language_note": "Add new languages simply by placing a JSON dictionary in frontend/locales/.",
     "max_concurrent_label": "Concurrent download jobs",
     "max_concurrent_default_note": "Default: 5. Recommended range: 1–15.",
     "max_concurrent_warning": "Warning: setting more than 15 concurrent downloads will significantly slow down download speed, and not all active jobs will fit on the compact progress scale in the header (maximum 15 bars at 1 px each).",
@@ -150,21 +166,51 @@
     "env_ok": "OK",
     "env_missing": "Missing",
     "env_optional": "optional",
+    "source_local": "bin folder",
+    "source_path": "system PATH",
+    "source_custom": "custom path",
+    "locate_btn": "Locate…",
+    "reset_path_btn": "Reset",
     "download_page": "Download page",
     "download_links_prefix": "Download links:",
-    "tools_title": "Tools & Updates",
+    "tools_title": "Tools",
     "tool_ytdlp_ver": "yt-dlp version",
     "tool_ffmpeg_ver": "ffmpeg version",
     "tool_deno_ver": "Deno version",
     "tool_ytdlp_update": "Update yt-dlp",
-    "tool_project_check": "Check manager update",
-    "tool_project_update": "Update manager (git pull)",
     "tool_idle": "Select a tool action to run.",
     "tool_running": "Running: {name}…",
     "tool_done_ok": "Completed successfully: {name}",
     "tool_done_err": "Failed (exit code {code}): {name}",
     "tool_starting_line": "> Running: {cmd}",
     "tool_waiting_line": "> Waiting for process output…"
+  },
+  "tool_setup": {
+    "title": "External component required: {name}",
+    "subtitle_startup": "Essential utilities were not found. Point to an existing installation or download them into the bin folder.",
+    "desc_yt_dlp": "yt-dlp.exe was not found in the bin folder or system PATH. It is required to fetch formats and download media.",
+    "desc_ffmpeg": "ffmpeg.exe and/or ffprobe.exe were not found in the bin folder or system PATH. They are required for clipping fragments, merging streams, audio conversion, and video trimming.",
+    "desc_deno": "deno.exe was not found in the bin folder or system PATH. It is needed when the Deno JavaScript runtime option is enabled.",
+    "question": "Would you like to specify the location of an already installed program (without copying it to bin), or download it from the Internet?",
+    "locate_btn": "Locate executable…",
+    "locate_ffmpeg_btn": "Locate ffmpeg.exe…",
+    "locate_ffprobe_btn": "Locate ffprobe.exe…",
+    "download_toggle_btn": "Download from Internet",
+    "download_instructions_yt_dlp": "1. Open the download link below and download yt-dlp.exe.\n2. Click 'Open bin folder' and save the file there.\n3. Click 'Check again'.",
+    "download_instructions_ffmpeg": "1. Open the download link below and download an ffmpeg build (release essentials or full).\n2. Extract ffmpeg.exe and ffprobe.exe from the archive.\n3. Click 'Open bin folder', place both files inside, then click 'Check again'.",
+    "download_instructions_deno": "1. Open the download link below and download the Windows x86_64 archive of deno.\n2. Extract deno.exe into the bin folder (button below).\n3. Click 'Check again'.",
+    "open_download_url": "Open download page",
+    "open_bin_btn": "Open bin folder",
+    "recheck_btn": "Check again",
+    "later_btn": "Later",
+    "found_toast": "Component found: {path}",
+    "still_missing_toast": "Component is still missing"
+  },
+  "confirm": {
+    "external_ytdlp_title": "Update external yt-dlp",
+    "external_ytdlp_body": "An external yt-dlp ({path}) is currently in use instead of the local copy in the bin folder. Updating it may affect other programs on your system. Continue updating?",
+    "confirm_btn": "Continue",
+    "cancel_btn": "Cancel"
   },
   "modals": {
     "formats_title": "Available Formats",
@@ -254,68 +300,74 @@
     "url": "Link to a video or media resource supported by yt-dlp.",
     "mode": "Choose a preset quality mode or pick individual video and audio tracks manually.",
     "audio_format": "Target format when using Audio only mode. Requires ffmpeg.exe for conversion.",
-    "selected_format": "Format selector for -f (e.g. 137+140). Use Fetch formats to pick streams visually.",
+    "selected_format": "Format selector for -f (e.g. 137+140). The fetched format list stays cached until the URL changes or you fetch formats again.",
     "output": "Destination directory and output file naming options.",
-    "download_dir": "Folder where files are saved. Relative paths resolve from the project root.",
+    "download_dir": "Folder where files are saved. Relative paths resolve from the application folder.",
     "filename": "Custom file name without extension. Leave blank to use the media title.",
     "resume": "Passes --continue to yt-dlp so interrupted downloads can resume safely.",
-    "access": "Network and authentication options for restricted or protected sites.",
+    "access": "Network and authentication options. Changing Access settings does not reset already fetched formats.",
     "proxy": "Passes --proxy to yt-dlp (http://, https://, socks5://, etc.).",
     "proxy_auth": "Embeds username and password into the proxy URL for yt-dlp. Hidden in normal mode and masked in logs.",
     "cookies": "Passes a Netscape-format cookies.txt file for authenticated or private content.",
     "impersonate": "Mimics a browser TLS/HTTP fingerprint for sites with anti-bot protection.",
     "deno": "Enables Deno as a JavaScript runtime (--js-runtimes) for sites requiring JS evaluation.",
-    "section": "Downloads only the specified time interval. Requires ffmpeg.exe.",
+    "section": "Downloads only the specified time interval. Requires ffmpeg.exe and ffprobe.exe.",
     "section_keyframe": "After downloading, ffprobe locates the first decodable I-frame and ffmpeg trims cleanly without re-encoding.",
     "section_time": "Choose max unit (H:M:S, M:S, or S) and optional .000 ms. Focus auto-advances across fields as you type.",
     "extra_args": "Additional yt-dlp flags parsed safely without a shell; conflicting lifecycle flags are blocked.",
     "recovery": "Automatic retries on transient failures, socket timeout, and HTTP chunk size.",
     "jobs": "Queue of active and completed download jobs with controls and live logs.",
-    "results": "YouTube-style playlist of existing downloaded files on disk with first-frame thumbnails.",
-    "history": "Log of previous download attempts stored in data/history.json with one-click repeat.",
+    "results": "Playlist of existing files on disk with first-frame thumbnails, large-file player, and lossless video trimming.",
+    "history": "Log of previous download attempts with saved formats, one-click repeat, and quick format re-selection.",
     "settings_concurrent": "Maximum simultaneous download jobs (default 5). More than 15 slows downloads and overflows the header bar.",
     "settings_lang": "Switches language across the entire UI and built-in Help immediately.",
-    "settings_env": "Checks availability and versions of yt-dlp.exe, ffmpeg.exe, ffprobe.exe, deno.exe, and folders.",
-    "settings_tools": "Runs diagnostic and update commands with live streaming output."
+    "settings_env": "Status of yt-dlp, ffmpeg, ffprobe, and Deno (from bin folder, system PATH, or a custom path).",
+    "settings_tools": "Checks tool versions and updates yt-dlp with real-time streaming output."
   },
   "help": {
     "title": "Application Reference & Help",
     "intro": "Click a section on the left to jump directly to it. Every '?' tooltip across the app links straight to its matching section here.",
     "toc_title": "Sections",
+    "about_title": "About & Releases",
+    "version_label": "Current version:",
+    "check_updates": "Check for updates",
+    "open_releases": "GitHub Releases",
+    "update_checking": "Checking GitHub releases…",
+    "update_latest": "You are running the latest version ({current}).",
+    "update_available": "A new release is available: {latest} (current: {current}).",
+    "update_download_btn": "Open release page",
+    "update_no_releases": "No releases have been published on GitHub yet.",
+    "update_error": "Failed to check for updates: {error}",
     "sections": [
       {
         "id": "help-url",
-        "title": "1. Source URL",
+        "title": "1. Source URL & yt-dlp Check",
         "items": [
           {
             "name": "URL field",
-            "desc": "Paste a direct link to any video or audio page supported by yt-dlp. The app passes --no-playlist to prevent accidentally downloading entire playlists."
+            "desc": "Paste a direct link to any video or audio page supported by yt-dlp. The app passes --no-playlist by default to download a single item."
+          },
+          {
+            "name": "Automatic yt-dlp detection",
+            "desc": "On startup and whenever a URL is entered, the app checks for yt-dlp (in the bin folder, system PATH, or your custom path). If missing, a prompt lets you locate an existing binary or download it into bin."
           }
         ]
       },
       {
         "id": "help-mode",
-        "title": "2. Download Mode & Format Selection",
+        "title": "2. Download Mode & Format Caching",
         "items": [
           {
-            "name": "Video + Audio",
-            "desc": "Passes -f bestvideo+bestaudio/best — downloads the best video and audio streams and merges them using ffmpeg."
+            "name": "Video + Audio / Video only / Audio only",
+            "desc": "Built-in quality presets (-f bestvideo+bestaudio/best, -f bestvideo, or -x --audio-format <m4a|mp3|opus|wav>)."
           },
           {
-            "name": "Video only",
-            "desc": "Passes -f bestvideo — downloads only the video stream without audio."
+            "name": "Manual selection & persistent format list",
+            "desc": "Formats fetched via 'Fetch formats' stay cached for the current URL and can be reopened with 'From list'. Toggling Access options (proxy, cookies, impersonate, Deno) or switching modes never resets your format list or selected format — it only refreshes when the URL changes or you explicitly click 'Fetch formats'."
           },
           {
-            "name": "Audio only / Audio format",
-            "desc": "Passes -x --audio-format <m4a|mp3|opus|wav>. Requires bin/ffmpeg.exe for audio extraction and conversion."
-          },
-          {
-            "name": "Manual selection & -f expression",
-            "desc": "Specify an exact yt-dlp format selector (e.g. 137+140). Click 'Fetch formats' to inspect all streams and combine video + audio visually."
-          },
-          {
-            "name": "From list / Estimate size",
-            "desc": "'From list' reopens cached formats without another network call. 'Estimate size' calculates expected download size, accounting for any configured time fragment."
+            "name": "Size estimate",
+            "desc": "Estimates expected download size based on selected tracks and any configured time fragment."
           }
         ]
       },
@@ -324,12 +376,8 @@
         "title": "3. Output File & Resuming",
         "items": [
           {
-            "name": "Download folder",
-            "desc": "Target directory for saved media (defaults to Downloads inside the project directory). Use 'Browse…' to pick a folder with the native Windows dialog."
-          },
-          {
-            "name": "File name (optional)",
-            "desc": "Custom filename without extension (extension is added automatically). Forbidden Windows characters are replaced with '_'. Leave empty to use the video title."
+            "name": "Download folder & File name",
+            "desc": "Target directory for saved media (defaults to Downloads). Leave the filename blank to use the video title; invalid Windows filename characters are replaced with '_'."
           },
           {
             "name": "Resume unfinished downloads",
@@ -343,19 +391,15 @@
         "items": [
           {
             "name": "Proxy & Proxy Authentication",
-            "desc": "Passes --proxy to yt-dlp (supports http://, https://, socks4://, socks5://, socks5h://). Enable 'Authentication' to reveal optional username and password fields; credentials are URL-encoded safely and redacted from logs."
+            "desc": "Passes --proxy to yt-dlp (http://, https://, socks4://, socks5://, socks5h://). Enabling 'Authentication' reveals hidden username/password fields, which are safely URL-encoded and masked in logs."
           },
           {
-            "name": "Cookies file",
-            "desc": "Passes --cookies <path> for authenticated, age-restricted, or private content."
-          },
-          {
-            "name": "Impersonate",
-            "desc": "Passes --impersonate <target> to mimic a browser TLS/HTTP fingerprint (Chrome, Edge, Safari, Firefox) on bot-protected sites."
+            "name": "Cookies file & Impersonate",
+            "desc": "Cookies (--cookies) grant access to authenticated or age-restricted media. Impersonate (--impersonate) mimics a browser TLS/HTTP fingerprint."
           },
           {
             "name": "Use Deno",
-            "desc": "Passes --js-runtimes deno:<path> for sites requiring JavaScript execution (such as YouTube). Uses bin/deno.exe or deno from PATH."
+            "desc": "Enables Deno (--js-runtimes) for sites requiring JavaScript execution. Toggling this checks for deno.exe (in bin, PATH, or custom path) and offers to locate or download it if missing."
           }
         ]
       },
@@ -364,20 +408,16 @@
         "title": "5. Time Fragment & Smart Time Input",
         "items": [
           {
+            "name": "ffmpeg & ffprobe check",
+            "desc": "Enabling 'Download fragment only' checks for ffmpeg and ffprobe (in bin, PATH, or custom path) and prompts to locate or download them if missing."
+          },
+          {
             "name": "Range unit (H:M:S · M:S · S) & .000 option",
-            "desc": "Controls which time segments are displayed. In 'M:S' mode, hours are treated as zero; in 'S' mode, hours and minutes are zero. Enabling '.000' adds a milliseconds field. Your preferences are saved automatically across restarts."
+            "desc": "Controls displayed time segments. Unselected higher units default to zero. Typing 2 digits automatically advances focus (and flows straight from Start to End). Preferences are remembered across restarts."
           },
           {
-            "name": "Keyboard-first navigation",
-            "desc": "After typing 2 digits, focus automatically advances to the next field (and straight from Start into End). Typing ':' or '.' zero-pads and advances; Backspace on an empty segment moves backward; Up/Down arrows increment/decrement; pasting strings like 01:23:45 or 05:00-06:30 fills fields automatically."
-          },
-          {
-            "name": "Trim start to first I-frame",
-            "desc": "After clipping, ffprobe inspects decoded frames to locate the first valid I-frame. If the clip starts before a keyframe, ffmpeg trims cleanly with -c copy (no re-encoding)."
-          },
-          {
-            "name": "Extra arguments",
-            "desc": "Additional yt-dlp flags parsed safely without a shell. Conflicting lifecycle flags (-o, -P, --exec, --no-part, --yes-playlist, etc.) are rejected automatically."
+            "name": "Trim start to first I-frame & Extra arguments",
+            "desc": "ffprobe finds the first decodable I-frame and ffmpeg trims cleanly without re-encoding. Extra flags are parsed safely without a shell; conflicting lifecycle flags (-o, -P, --exec, --no-part, etc.) are blocked."
           }
         ]
       },
@@ -386,16 +426,8 @@
         "title": "6. Recovery & Network",
         "items": [
           {
-            "name": "Auto-retry & Max restarts",
-            "desc": "Automatically retries transient network errors and HTTP 5xx with 5 / 10 / 20 / 40 / 60s backoff. Respects Retry-After on HTTP 429 and refreshes expired CDN URLs on HTTP 403/410."
-          },
-          {
-            "name": "Socket timeout",
-            "desc": "Network read/connect timeout in seconds (--socket-timeout, 1–600 s, default 30 s)."
-          },
-          {
-            "name": "HTTP chunk size",
-            "desc": "Chunk size for HTTP Range downloads (--http-chunk-size, e.g. 5M). Helps bypass bandwidth throttling on servers supporting HTTP Range."
+            "name": "Auto-retry, Timeout & HTTP chunk size",
+            "desc": "Automatic retries on transient errors and HTTP 5xx (5 / 10 / 20 / 40 / 60s), Retry-After handling on HTTP 429, CDN URL refresh on HTTP 403/410, plus --socket-timeout and --http-chunk-size."
           }
         ]
       },
@@ -405,25 +437,25 @@
         "items": [
           {
             "name": "Header Active Jobs widget",
-            "desc": "Displays the count of active downloads along with individual color-coded progress bars (up to 15 bars, 1 px each at maximum). Each job keeps a distinct color matching the dot on its Downloads card. Click the widget to jump straight to Downloads."
+            "desc": "Shows active download count and individual color-coded progress bars (up to 15 bars, 1 px each at max). Clicking the widget jumps directly to Downloads."
           },
           {
-            "name": "Controls & live logs",
-            "desc": "Stop, resume, or retry individual jobs, view live per-job logs, and copy the redacted execution command."
+            "name": "Download cards & logs",
+            "desc": "Each card shows a colored dot matching its header progress bar alongside a standard-colored progress bar, with stop/resume/retry controls, live logs, and redacted command copy."
           }
         ]
       },
       {
         "id": "help-results",
-        "title": "8. Results Tab & Built-in Player",
+        "title": "8. Results Tab, Large-File Player & Video Trimmer",
         "items": [
           {
-            "name": "Available files playlist",
-            "desc": "Lists completed downloads from history whose files still exist on disk. Deleted or moved files are automatically hidden."
+            "name": "Playlist & streaming for files of any size",
+            "desc": "Lists existing downloaded files with cached first-frame thumbnails and hides deleted files automatically. The built-in player streams media in bounded chunks so 1 GB+ videos play and scrub smoothly without memory spikes."
           },
           {
-            "name": "First-frame thumbnails & player",
-            "desc": "Video items show a cached first-frame thumbnail on the left (generated via ffmpeg). Clicking a thumbnail or title opens the built-in player modal with remembered volume."
+            "name": "Lossless video trimmer",
+            "desc": "Click 'Trim' on any video in Results or inside the player to set start and end points using range sliders, current playback position, or exact timestamps. The clip is cut losslessly (-c copy), aligned to the nearest keyframe at the start, and saved over the original file."
           }
         ]
       },
@@ -432,26 +464,22 @@
         "title": "9. History Tab",
         "items": [
           {
-            "name": "Log & Repeat",
-            "desc": "Stores up to 300 recent download records (succeeded or failed) in data/history.json. Clicking 'Repeat' loads the URL and saved options back onto the Home tab."
+            "name": "Saved formats & Repeat",
+            "desc": "History records both the requested and resolved download formats. Click 'Repeat' to restore all parameters onto Home, or 'Formats' to fetch formats immediately and choose a different stream."
           }
         ]
       },
       {
         "id": "help-settings",
-        "title": "10. Settings, Environment & Updates",
+        "title": "10. Settings, Environment & yt-dlp Updates",
         "items": [
           {
-            "name": "Concurrent download jobs",
-            "desc": "Sets maximum parallel downloads (default 5). Values above 15 display a warning about slower download speeds and the 15-bar (1 px) display cap in the header progress widget."
+            "name": "Language & Concurrent downloads",
+            "desc": "Switch the UI and Help language, and configure maximum simultaneous downloads (default 5; values above 15 display a speed and 15-bar header warning)."
           },
           {
-            "name": "Interface language",
-            "desc": "Switches the entire UI and Help between Russian and English. The localization system automatically discovers any JSON dictionary added to frontend/locales/."
-          },
-          {
-            "name": "Environment & Tools",
-            "desc": "Verifies yt-dlp.exe, ffmpeg.exe, ffprobe.exe, deno.exe, and runs version checks or updates with real-time log streaming."
+            "name": "External tool paths & yt-dlp update warning",
+            "desc": "The app supports yt-dlp, ffmpeg, ffprobe, and Deno from the bin folder, system PATH, or custom user-selected paths (without copying into bin). Updating a non-local yt-dlp requires explicit confirmation because it may affect other software."
           }
         ]
       }
