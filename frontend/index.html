@@ -303,19 +303,11 @@
             <span data-i18n="jobs.title">Загрузки</span>
             <button type="button" class="help" data-help-key="tooltips.jobs" data-help-section="help-jobs">?</button>
           </h2>
+          <div class="actions">
+            <button id="clearLogBtn" class="small-btn" type="button" data-i18n="jobs.clear_log">Очистить логи</button>
+          </div>
         </div>
         <div id="jobsList" class="jobs-list"></div>
-        <label>
-          <span class="field-label" data-i18n="jobs.command_label">Команда выбранной попытки</span>
-          <input id="commandLine" readonly>
-        </label>
-        <p id="selectedLogMeta" class="hint-text" data-i18n="jobs.log_not_selected"></p>
-        <div class="actions">
-          <button id="copyCommandBtn" data-i18n="jobs.copy_command">Копировать команду</button>
-          <button id="copyLogBtn" data-i18n="jobs.copy_log">Копировать лог</button>
-          <button id="clearLogBtn" data-i18n="jobs.clear_log">Очистить логи</button>
-        </div>
-        <pre id="logOutput" class="log-output"></pre>
       </div>
     </section>
 
@@ -348,7 +340,16 @@
           <button id="clearHistoryBtn" class="danger small-btn" data-i18n="history.clear">Очистить историю</button>
         </div>
         <div class="table-wrap">
-          <table>
+          <table class="history-table">
+            <colgroup>
+              <col class="col-date">
+              <col class="col-url">
+              <col class="col-file">
+              <col class="col-mode">
+              <col class="col-format">
+              <col class="col-status">
+              <col class="col-actions">
+            </colgroup>
             <thead>
               <tr>
                 <th data-i18n="history.col_date">Дата</th>
@@ -531,19 +532,19 @@
         <div id="resultModalPreview" class="preview-media-wrap"></div>
       </div>
       <div class="modal-footer actions">
-        <button id="modalTrimBtn" class="primary hidden" type="button" data-i18n="results.trim">Обрезать</button>
+        <button id="modalTrimBtn" class="primary hidden" type="button" data-i18n="results.trim">Обрезать/удалить</button>
         <button id="modalOpenFileBtn" type="button" data-i18n="results.open_file">Открыть</button>
         <button id="modalOpenFolderBtn" type="button" data-i18n="results.open_folder">Папка</button>
       </div>
     </div>
   </div>
 
-  <!-- VIDEO TRIMMER MODAL -->
+  <!-- VIDEO TRIMMER / FRAGMENT REMOVER MODAL -->
   <div id="trimModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="trimModalTitle">
     <div class="modal-backdrop" data-close-modal="trimModal"></div>
     <div class="modal-card modal-preview">
       <div class="modal-header">
-        <h2 id="trimModalTitle" data-i18n="trim.title">Обрезка видео</h2>
+        <h2 id="trimModalTitle" data-i18n="trim.title">Обрезать / удалить фрагмент</h2>
         <button id="closeTrimModal" type="button" class="icon-btn" data-i18n-aria="app.close">×</button>
       </div>
       <div class="modal-body">
@@ -554,25 +555,32 @@
             <video id="trimVideo" controls preload="metadata"></video>
           </div>
           <div class="trim-timeline-wrap">
-            <div class="dual-range">
-              <div class="dual-range-track"></div>
-              <div id="trimRangeHighlight" class="dual-range-highlight"></div>
+            <div class="dual-range is-remove-mode">
+              <div class="dual-range-track is-remove-mode"></div>
+              <div id="trimRangeHighlight" class="dual-range-highlight is-remove-mode"></div>
               <input id="trimSliderStart" type="range" min="0" max="100" step="0.05" value="0">
-              <input id="trimSliderEnd" type="range" min="0" max="100" step="0.05" value="100">
+              <input id="trimSliderEnd" type="range" min="0" max="100" step="0.05" value="0">
+            </div>
+            <div class="trim-legend-row">
+              <div class="trim-legend">
+                <span class="trim-legend-item"><span class="trim-swatch is-keep"></span><span data-i18n="trim.legend_keep">Останется</span></span>
+                <span class="trim-legend-item"><span class="trim-swatch is-remove"></span><span data-i18n="trim.legend_remove">Будет удалено</span></span>
+              </div>
+              <span id="trimOpBadge" class="trim-op-badge"></span>
             </div>
             <div class="trim-controls-row">
               <div class="trim-time-box">
-                <label class="field-label" for="trimStartInput" data-i18n="trim.start_label">Начало</label>
+                <label class="field-label" for="trimStartInput" data-i18n="trim.start_label">Начало удаляемого фрагмента</label>
                 <div class="input-row">
                   <input id="trimStartInput" type="text" class="mono-input" value="00:00:00.000">
-                  <button id="trimSetStartNowBtn" type="button" class="small-btn" data-i18n="trim.set_start_now">[ Из текущей позиции</button>
+                  <button id="trimSetStartNowBtn" type="button" class="small-btn" data-i18n="trim.set_start_now">[ Начало отсюда</button>
                 </div>
               </div>
               <div class="trim-time-box">
-                <label class="field-label" for="trimEndInput" data-i18n="trim.end_label">Конец</label>
+                <label class="field-label" for="trimEndInput" data-i18n="trim.end_label">Конец удаляемого фрагмента</label>
                 <div class="input-row">
                   <input id="trimEndInput" type="text" class="mono-input" value="00:00:00.000">
-                  <button id="trimSetEndNowBtn" type="button" class="small-btn" data-i18n="trim.set_end_now">Из текущей позиции ]</button>
+                  <button id="trimSetEndNowBtn" type="button" class="small-btn" data-i18n="trim.set_end_now">Конец здесь ]</button>
                 </div>
               </div>
             </div>
@@ -580,13 +588,13 @@
             <p class="hint-text" data-i18n="trim.note"></p>
             <div id="trimBusyBar" class="tool-status-bar running hidden">
               <span class="mini-spinner" aria-hidden="true"></span>
-              <span data-i18n="trim.working">Выполняется обрезка без перекодирования…</span>
+              <span data-i18n="trim.working">Обработка видео без перекодирования…</span>
             </div>
           </div>
         </div>
       </div>
       <div class="modal-footer actions">
-        <button id="trimApplyBtn" class="primary" type="button" data-i18n="trim.apply">Обрезать и сохранить</button>
+        <button id="trimApplyBtn" class="danger" type="button" data-i18n="trim.apply">Удалить фрагмент и сохранить</button>
         <button id="trimCancelBtn" type="button" data-i18n="trim.cancel">Отмена</button>
       </div>
     </div>

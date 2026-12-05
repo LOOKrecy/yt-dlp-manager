@@ -51,7 +51,7 @@ var (
 	urlCredsRe       = regexp.MustCompile(`(?i)(://)[^/\s:@]+:[^/\s@]*@`)
 	urlQueryRe       = regexp.MustCompile(`(?i)(https?://[^\s?#]+)\?[^\s]+`)
 	headerSecretRe   = regexp.MustCompile(`(?i)(authorization|cookie|token|api[_-]?key)(\s*[:=]\s*)(?:(?:bearer|basic)\s+)?[^\s,;]+`)
-	explicitFormatRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:\+[A-Za-z0-9_.-]+)?$`)
+	explicitFormatRe = regexp.MustCompile(`^[\p{L}\p{N}_.-]+(?:\+[\p{L}\p{N}_.-]+)*$`)
 	autoFormatRe     = regexp.MustCompile(`(?i)^(?:(?:best|worst)(?:video|audio)?|[bw](?:v|a)?)(?:\.\d+)?$`)
 	formatExtensions = map[string]bool{
 		"mp4": true, "m4a": true, "webm": true, "mkv": true, "mov": true,
@@ -539,7 +539,7 @@ func BuildDownloadCommand(req models.DownloadRequest, attempt int, outputTemplat
 	args = append(args, "--progress-template", "download:__YTM_PROGRESS__%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s")
 	args = append(args, "--print", "after_move:__YTM_RESULT__%(filepath)s")
 	args = append(args, extra...)
-	if resolvedFormat != "" {
+	if resolvedFormat != "" && !(req.DownloadMode == "manual" && resolvedFormat == strings.TrimSpace(req.SelectedFormat)) {
 		args = append(args, "-f", resolvedFormat)
 	}
 	args = append(args, strings.TrimSpace(req.URL))
@@ -823,10 +823,11 @@ func QualityKey(req models.DownloadRequest) string {
 }
 
 func ExplicitFormat(value string) bool {
-	if !explicitFormatRe.MatchString(value) {
+	trimmed := strings.TrimSpace(value)
+	if !explicitFormatRe.MatchString(trimmed) {
 		return false
 	}
-	parts := strings.Split(value, "+")
+	parts := strings.Split(trimmed, "+")
 	for _, p := range parts {
 		lower := strings.ToLower(p)
 		if formatExtensions[lower] || autoFormatRe.MatchString(p) {

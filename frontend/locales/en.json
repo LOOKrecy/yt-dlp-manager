@@ -101,7 +101,11 @@
     "continue": "Resume",
     "retry_now": "Retry",
     "log": "Log",
+    "log_open": "Hide log",
+    "hide_log": "Collapse",
+    "log_empty": "Log is empty.",
     "attempt_label": "attempt {current}/{total}",
+    "attempt_simple": "attempt {current}",
     "retry_scheduled": "Retry at: {time} · attempt {current} of {total}",
     "size_unknown": "size unknown",
     "speed_suffix": "/s"
@@ -112,7 +116,7 @@
     "count": "Files: {count}",
     "empty": "No available downloaded files found. Deleted or moved files are automatically hidden.",
     "play": "Play",
-    "trim": "Trim",
+    "trim": "Cut / Remove",
     "open_file": "Open",
     "open_folder": "Folder",
     "preview_hint": "Click a thumbnail or title to open the built-in player (volume is remembered).",
@@ -126,18 +130,25 @@
     "video_badge": "Video"
   },
   "trim": {
-    "title": "Trim Video",
-    "start_label": "Start",
-    "end_label": "End",
-    "set_start_now": "[ Use current time",
-    "set_end_now": "Use current time ]",
-    "selected_duration": "Selected: {dur} (of {total})",
-    "note": "Trimming is lossless (no re-encoding) and overwrites the original file. The start is automatically aligned to the nearest keyframe.",
-    "apply": "Trim & Save",
+    "title": "Cut / Remove Fragment",
+    "start_label": "Remove from",
+    "end_label": "Remove to",
+    "set_start_now": "[ Start here",
+    "set_end_now": "End here ]",
+    "legend_keep": "Kept",
+    "legend_remove": "Removed",
+    "op_none": "Select a fragment to remove",
+    "op_trim_start": "Trim start",
+    "op_trim_end": "Trim end",
+    "op_cut_middle": "Middle cut (split & join)",
+    "op_all_invalid": "Cannot remove the entire video",
+    "selected_duration": "Removing: {cut} · Remaining: {keep} of {total}",
+    "note": "Select the fragment to remove (red zone). Processing is lossless (-c copy), overwrites the original file, and aligns boundaries to keyframes: edges are trimmed directly, while middle cuts split and concatenate the remaining parts.",
+    "apply": "Remove fragment & save",
     "cancel": "Cancel",
-    "working": "Trimming losslessly…",
-    "done": "Video trimmed ({size})",
-    "invalid_range": "End time must be greater than start time",
+    "working": "Processing video losslessly…",
+    "done": "Fragment removed ({size})",
+    "invalid_range": "Select a valid fragment to remove (shorter than full duration)",
     "loading_meta": "Loading video metadata…"
   },
   "history": {
@@ -152,7 +163,9 @@
     "col_actions": "Actions",
     "repeat": "Repeat",
     "pick_formats": "Formats",
-    "empty": "History is empty."
+    "empty": "History is empty.",
+    "copy_url_hint": "Click to copy full URL",
+    "url_copied": "URL copied to clipboard"
   },
   "settings": {
     "app_title": "Application Settings",
@@ -454,8 +467,8 @@
             "desc": "Lists existing downloaded files with cached first-frame thumbnails and hides deleted files automatically. The built-in player streams media in bounded chunks so 1 GB+ videos play and scrub smoothly without memory spikes."
           },
           {
-            "name": "Lossless video trimmer",
-            "desc": "Click 'Trim' on any video in Results or inside the player to set start and end points using range sliders, current playback position, or exact timestamps. The clip is cut losslessly (-c copy), aligned to the nearest keyframe at the start, and saved over the original file."
+            "name": "Lossless «Cut / Remove Fragment» video editor",
+            "desc": "Click 'Cut / Remove' on any video in Results or inside the player to mark a fragment to delete (at the start, end, or middle) using sliders, current playback position, or exact timestamps. Processing is lossless (-c copy) and keyframe-aware: edges are trimmed directly, while middle cuts split the video into two parts and join them seamlessly over the original file."
           }
         ]
       },

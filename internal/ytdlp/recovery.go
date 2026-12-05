@@ -22,16 +22,23 @@ var (
 	localFatalRe    = regexp.MustCompile(`no space left|disk full|permission denied|access is denied|invalid argument|not recognized|no such file.*(?:yt-dlp|ffmpeg|ffprobe)`)
 	cdnExpiredRe    = regexp.MustCompile(`http error (403|410)`)
 	http5xxRe       = regexp.MustCompile(`http error 5\d\d|status(?: code)?[=: ]+5\d\d`)
-	networkRe       = regexp.MustCompile(`timed? ?out|connection (?:reset|refused|aborted)|temporary failure in name resolution|name or service not known|getaddrinfo failed|network is unreachable`)
+	networkRe       = regexp.MustCompile(`timed? ?out|connection (?:reset|refused|aborted)|temporary failure in name resolution|name or service not known|getaddrinfo failed|network is unreachable|incomplete read|remote end closed|unexpected eof|eof occurred in violation|broken pipe|chunkedencodingerror|connectionerror|remotedisconnected|ssleoferror|unable to download video data|giving up after \d+ retries`)
 )
 
 func ClassifyFailure(stage string, returnCode int, diagnosticLines []string, stopped bool) Failure {
 	if stopped {
 		return Failure{Code: "stopped", Action: "stopped", Message: "Остановлено пользователем"}
 	}
-	tail := diagnosticLines
-	if len(tail) > 40 {
-		tail = tail[len(tail)-40:]
+	filtered := make([]string, 0, len(diagnosticLines))
+	for _, line := range diagnosticLines {
+		if strings.HasPrefix(line, "__YTM_PROGRESS__") || strings.HasPrefix(line, "__YTM_SELECTION__") || strings.HasPrefix(line, "__YTM_RESULT__") {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	tail := filtered
+	if len(tail) > 60 {
+		tail = tail[len(tail)-60:]
 	}
 	text := strings.ToLower(strings.Join(tail, "\n"))
 

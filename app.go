@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -831,6 +832,71 @@ func (a *App) ProbeMediaInfo(targetPath string) (models.MediaProbeResponse, erro
 	return resp, nil
 }
 
+const (
+	fragmentEdgeToleranceSec = 0.05
+	minFragmentDurationSec   = 0.05
+)
+
+func runFfmpegCommand(ctx context.Context, args []string) error {
+	cmd := procutil.CommandContext(ctx, args[0], args[1:]...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(procutil.DecodeProcessOutput(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return errors.New(msg)
+	}
+	return nil
+}
+
+func probeNearestKeyframeInRange(filePath string, targetSec, minSec, maxSec float64) (float64, bool) {
+	if maxSec < minSec {
+		return targetSec, false
+	}
+	kfCtx, kfCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer kfCancel()
+	kfCmdArgs := ytdlp.BuildKeyframeWindowProbeCommand(filePath, targetSec)
+	kfCmd := procutil.CommandContext(kfCtx, kfCmdArgs[0], kfCmdArgs[1:]...)
+	kfOut, kfErr := kfCmd.Output()
+	if kfErr != nil {
+		return targetSec, false
+	}
+	snapped, ok, parseErr := ytdlp.FindNearestKeyframeInRange(procutil.DecodeProcessOutput(kfOut), targetSec, minSec, maxSec)
+	if parseErr != nil || !ok {
+		return targetSec, false
+	}
+	return snapped, true
+}
+
+func ensureLeadingKeyframe(filePath string) float64 {
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	probeArgs := ytdlp.BuildFrameProbeCommand(filePath)
+	probeCmd := procutil.CommandContext(probeCtx, probeArgs[0], probeArgs[1:]...)
+	probeOut, probeErr := probeCmd.Output()
+	probeCancel()
+	if probeErr != nil {
+		return 0
+	}
+	firstTS, _, err := ytdlp.FindFirstDecodedKeyframe(procutil.DecodeProcessOutput(probeOut))
+	if err != nil || !ytdlp.NeedsKeyframeTrim(firstTS) {
+		return 0
+	}
+	fixArgs, fixTmp := ytdlp.BuildKeyframeTrimCommand(filePath, *firstTS)
+	defer func() { _ = os.Remove(fixTmp) }()
+	fixCtx, fixCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	fixErr := runFfmpegCommand(fixCtx, fixArgs)
+	fixCancel()
+	if fixErr != nil {
+		return 0
+	}
+	if fixStat, sErr := os.Stat(fixTmp); sErr == nil && fixStat.Size() > 0 {
+		if os.Rename(fixTmp, filePath) == nil {
+			return *firstTS
+		}
+	}
+	return 0
+}
+
 func (a *App) TrimVideo(req models.TrimVideoRequest) (models.TrimVideoResponse, error) {
 	resolved := paths.ResolveUserPath(req.FilePath, "")
 	if !paths.FileExists(resolved) {
@@ -842,82 +908,176 @@ func (a *App) TrimVideo(req models.TrimVideoRequest) (models.TrimVideoResponse, 
 	if !paths.ResolveFfprobe().Exists {
 		return models.TrimVideoResponse{}, errors.New("ffprobe.exe не найден")
 	}
+
+	mediaInfo, probeErr := a.ProbeMediaInfo(resolved)
+	if probeErr != nil {
+		return models.TrimVideoResponse{}, probeErr
+	}
+	totalDur := mediaInfo.Duration
+
 	if req.StartSeconds < 0 {
 		req.StartSeconds = 0
 	}
-	if req.EndSeconds <= req.StartSeconds+0.05 {
+	if totalDur > 0 && req.EndSeconds > totalDur {
+		req.EndSeconds = totalDur
+	}
+	if req.EndSeconds <= req.StartSeconds+minFragmentDurationSec {
 		return models.TrimVideoResponse{}, errors.New("Конец фрагмента должен быть больше начала")
 	}
 
-	// 1. Align start to nearest keyframe strictly before endSeconds
-	effectiveStart := req.StartSeconds
-	if req.StartSeconds > 0 {
-		kfCtx, kfCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		kfCmdArgs := ytdlp.BuildKeyframeWindowProbeCommand(resolved, req.StartSeconds)
-		kfCmd := procutil.CommandContext(kfCtx, kfCmdArgs[0], kfCmdArgs[1:]...)
-		kfOut, kfErr := kfCmd.Output()
-		kfCancel()
-		if kfErr == nil {
-			if snapped, ok, parseErr := ytdlp.FindNearestKeyframe(procutil.DecodeProcessOutput(kfOut), req.StartSeconds, req.EndSeconds); parseErr == nil && ok {
-				effectiveStart = snapped
-			}
-		}
-	}
-
-	durationSec := req.EndSeconds - effectiveStart
-	if durationSec < 0.05 {
-		return models.TrimVideoResponse{}, errors.New("Слишком короткий интервал после выравнивания по ключевому кадру")
-	}
-
-	// 2. Lossless copy into temporary file in the same directory
 	dir := filepath.Dir(resolved)
 	ext := filepath.Ext(resolved)
 	stem := strings.TrimSuffix(filepath.Base(resolved), ext)
-	tmpPath := filepath.Join(dir, fmt.Sprintf("%s.trim-%d%s", stem, time.Now().UnixNano(), ext))
+	nonce := time.Now().UnixNano()
+	tmpPath := filepath.Join(dir, fmt.Sprintf("%s.trim-%d%s", stem, nonce, ext))
 	defer func() { _ = os.Remove(tmpPath) }()
 
 	trimCtx, trimCancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer trimCancel()
 
-	trimArgs := ytdlp.BuildLosslessTrimCommand(resolved, effectiveStart, durationSec, tmpPath)
-	trimCmd := procutil.CommandContext(trimCtx, trimArgs[0], trimArgs[1:]...)
-	if trimOut, err := trimCmd.CombinedOutput(); err != nil {
-		msg := strings.TrimSpace(procutil.DecodeProcessOutput(trimOut))
-		if msg == "" {
-			msg = err.Error()
+	mode := strings.TrimSpace(strings.ToLower(req.Mode))
+	if mode == "" {
+		mode = "remove"
+	}
+
+	var effectiveStart, effectiveEnd float64
+	var operation string
+
+	if mode == "remove" {
+		if totalDur <= minFragmentDurationSec {
+			return models.TrimVideoResponse{}, errors.New("Не удалось определить длительность видео")
 		}
-		return models.TrimVideoResponse{}, fmt.Errorf("Ошибка обрезки ffmpeg: %s", msg)
+		cutStart := req.StartSeconds
+		cutEnd := req.EndSeconds
+
+		atStart := cutStart <= fragmentEdgeToleranceSec
+		atEnd := cutEnd >= totalDur-fragmentEdgeToleranceSec
+		if atStart && atEnd {
+			return models.TrimVideoResponse{}, errors.New("Нельзя удалить всё видео целиком")
+		}
+
+		effectiveStart = cutStart
+		effectiveEnd = cutEnd
+
+		if !atEnd {
+			minEndKF := minFragmentDurationSec
+			if !atStart {
+				minEndKF = cutStart + minFragmentDurationSec
+			}
+			maxEndKF := totalDur - minFragmentDurationSec
+			if snappedEnd, ok := probeNearestKeyframeInRange(resolved, cutEnd, minEndKF, maxEndKF); ok {
+				effectiveEnd = snappedEnd
+			}
+			if effectiveEnd >= totalDur-fragmentEdgeToleranceSec {
+				atEnd = true
+			}
+		}
+
+		if !atStart && !atEnd {
+			maxStartKF := effectiveEnd - minFragmentDurationSec
+			if snappedStart, ok := probeNearestKeyframeInRange(resolved, cutStart, minFragmentDurationSec, maxStartKF); ok {
+				effectiveStart = snappedStart
+			}
+			if effectiveStart <= fragmentEdgeToleranceSec {
+				atStart = true
+			}
+		}
+
+		if atStart && atEnd {
+			return models.TrimVideoResponse{}, errors.New("После выравнивания по опорным кадрам не остаётся видео для сохранения. Уменьшите удаляемый фрагмент.")
+		}
+		if !atStart && !atEnd && effectiveEnd <= effectiveStart+minFragmentDurationSec {
+			return models.TrimVideoResponse{}, errors.New("Выделенный фрагмент слишком короткий между опорными кадрами для удаления без перекодирования. Расширьте границы выделения.")
+		}
+
+		switch {
+		case atStart && !atEnd:
+			// Delete from start -> keep [effectiveEnd, totalDur]
+			operation = "trim_start"
+			args := ytdlp.BuildLosslessTrimToEndCommand(resolved, effectiveEnd, tmpPath)
+			if err := runFfmpegCommand(trimCtx, args); err != nil {
+				return models.TrimVideoResponse{}, fmt.Errorf("Ошибка обрезки ffmpeg: %v", err)
+			}
+			effectiveEnd += ensureLeadingKeyframe(tmpPath)
+
+		case !atStart && atEnd:
+			// Delete from end -> keep [0, effectiveStart]
+			operation = "trim_end"
+			if effectiveStart < minFragmentDurationSec {
+				return models.TrimVideoResponse{}, errors.New("Остающийся фрагмент слишком короткий")
+			}
+			args := ytdlp.BuildLosslessTrimCommand(resolved, 0, effectiveStart, tmpPath)
+			if err := runFfmpegCommand(trimCtx, args); err != nil {
+				return models.TrimVideoResponse{}, fmt.Errorf("Ошибка обрезки ffmpeg: %v", err)
+			}
+
+		default:
+			// Delete from middle -> split into [0, effectiveStart) and [effectiveEnd, totalDur], then concat
+			operation = "cut_middle"
+			tmpPart1 := filepath.Join(dir, fmt.Sprintf("%s.part1-%d%s", stem, nonce, ext))
+			tmpPart2 := filepath.Join(dir, fmt.Sprintf("%s.part2-%d%s", stem, nonce, ext))
+			tmpList := filepath.Join(dir, fmt.Sprintf("%s.concat-%d.txt", stem, nonce))
+			defer func() {
+				_ = os.Remove(tmpPart1)
+				_ = os.Remove(tmpPart2)
+				_ = os.Remove(tmpList)
+			}()
+
+			part1Dur := math.Max(minFragmentDurationSec, effectiveStart-0.001)
+			args1 := ytdlp.BuildLosslessTrimCommand(resolved, 0, part1Dur, tmpPart1)
+			if err := runFfmpegCommand(trimCtx, args1); err != nil {
+				return models.TrimVideoResponse{}, fmt.Errorf("Ошибка нарезки первой части ffmpeg: %v", err)
+			}
+			if st, err := os.Stat(tmpPart1); err != nil || st.Size() == 0 {
+				return models.TrimVideoResponse{}, errors.New("Первая часть видео пуста или не создана")
+			}
+
+			args2 := ytdlp.BuildLosslessTrimToEndCommand(resolved, effectiveEnd, tmpPart2)
+			if err := runFfmpegCommand(trimCtx, args2); err != nil {
+				return models.TrimVideoResponse{}, fmt.Errorf("Ошибка нарезки второй части ffmpeg: %v", err)
+			}
+			if st, err := os.Stat(tmpPart2); err != nil || st.Size() == 0 {
+				return models.TrimVideoResponse{}, errors.New("Вторая часть видео пуста или не создана")
+			}
+			effectiveEnd += ensureLeadingKeyframe(tmpPart2)
+
+			listContent := ytdlp.FormatConcatFileList([]string{tmpPart1, tmpPart2})
+			if err := os.WriteFile(tmpList, []byte(listContent), 0o644); err != nil {
+				return models.TrimVideoResponse{}, fmt.Errorf("Не удалось создать список склейки: %v", err)
+			}
+
+			concatArgs := ytdlp.BuildLosslessConcatCommand(tmpList, ext, tmpPath)
+			if err := runFfmpegCommand(trimCtx, concatArgs); err != nil {
+				return models.TrimVideoResponse{}, fmt.Errorf("Ошибка склейки фрагментов ffmpeg: %v", err)
+			}
+		}
+	} else {
+		// Legacy "keep" mode: keep [start, end]
+		operation = "keep"
+		effectiveStart = req.StartSeconds
+		effectiveEnd = req.EndSeconds
+		if req.StartSeconds > 0 {
+			if snapped, ok := probeNearestKeyframeInRange(resolved, req.StartSeconds, 0, req.EndSeconds-minFragmentDurationSec); ok {
+				effectiveStart = snapped
+			}
+		}
+		durationSec := req.EndSeconds - effectiveStart
+		if durationSec < minFragmentDurationSec {
+			return models.TrimVideoResponse{}, errors.New("Слишком короткий интервал после выравнивания по ключевому кадру")
+		}
+		trimArgs := ytdlp.BuildLosslessTrimCommand(resolved, effectiveStart, durationSec, tmpPath)
+		if err := runFfmpegCommand(trimCtx, trimArgs); err != nil {
+			return models.TrimVideoResponse{}, fmt.Errorf("Ошибка обрезки ffmpeg: %v", err)
+		}
+		effectiveStart += ensureLeadingKeyframe(tmpPath)
 	}
 
 	tmpStat, statErr := os.Stat(tmpPath)
 	if statErr != nil || tmpStat.Size() == 0 {
-		return models.TrimVideoResponse{}, errors.New("Обрезанный файл пуст или не создан")
+		return models.TrimVideoResponse{}, errors.New("Итоговый файл пуст или не создан")
 	}
 
-	// 3. Verify first decoded I-frame in output; if leading non-key frames remain, trim cleanly to first I-frame
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	probeArgs := ytdlp.BuildFrameProbeCommand(tmpPath)
-	probeCmd := procutil.CommandContext(probeCtx, probeArgs[0], probeArgs[1:]...)
-	probeOut, probeErr := probeCmd.Output()
-	probeCancel()
-	if probeErr == nil {
-		if firstTS, _, err := ytdlp.FindFirstDecodedKeyframe(procutil.DecodeProcessOutput(probeOut)); err == nil && ytdlp.NeedsKeyframeTrim(firstTS) {
-			fixArgs, fixTmp := ytdlp.BuildKeyframeTrimCommand(tmpPath, *firstTS)
-			defer func() { _ = os.Remove(fixTmp) }()
-			fixCtx, fixCancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			fixCmd := procutil.CommandContext(fixCtx, fixArgs[0], fixArgs[1:]...)
-			fixErr := fixCmd.Run()
-			fixCancel()
-			if fixErr == nil {
-				if fixStat, sErr := os.Stat(fixTmp); sErr == nil && fixStat.Size() > 0 {
-					_ = os.Rename(fixTmp, tmpPath)
-					effectiveStart += *firstTS
-				}
-			}
-		}
-	}
-
-	// 4. Atomically replace original file (short retries in case AV/indexer holds a brief lock)
+	// Atomically replace original file (short retries in case AV/indexer holds a brief lock)
 	var replaceErr error
 	for attempt := 0; attempt < 4; attempt++ {
 		replaceErr = os.Rename(tmpPath, resolved)
@@ -936,7 +1096,10 @@ func (a *App) TrimVideo(req models.TrimVideoRequest) (models.TrimVideoResponse, 
 		newSize = newStat.Size()
 		mtime = newStat.ModTime().UnixNano()
 	}
-	newDur := req.EndSeconds - effectiveStart
+	newDur := totalDur - (effectiveEnd - effectiveStart)
+	if mode == "keep" {
+		newDur = effectiveEnd - effectiveStart
+	}
 	if info, err := a.ProbeMediaInfo(resolved); err == nil && info.Duration > 0 {
 		newDur = info.Duration
 	}
@@ -947,7 +1110,8 @@ func (a *App) TrimVideo(req models.TrimVideoRequest) (models.TrimVideoResponse, 
 		Size:           newSize,
 		Duration:       newDur,
 		EffectiveStart: effectiveStart,
-		EffectiveEnd:   req.EndSeconds,
+		EffectiveEnd:   effectiveEnd,
+		Operation:      operation,
 		PreviewURL:     fmt.Sprintf("/api/media?path=%s&v=%d", url.QueryEscape(resolved), mtime),
 		ThumbnailURL:   fmt.Sprintf("/api/thumb?path=%s&v=%d", url.QueryEscape(resolved), mtime),
 	}, nil

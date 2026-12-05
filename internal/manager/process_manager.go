@@ -38,6 +38,26 @@ var activeStatuses = map[string]bool{
 
 var streamPartRe = regexp.MustCompile(`(?i)^f[^.]+\.`)
 
+const (
+	diagnosticTailLimit = 120
+	speedWindowDuration = 4 * time.Second
+	speedStallThreshold = 3 * time.Second
+	speedTickInterval   = 1 * time.Second
+)
+
+type streamProgressState struct {
+	downloaded int64
+	total      int64
+	hasTotal   bool
+	pct        float64
+	hasPct     bool
+}
+
+type speedSample struct {
+	at    time.Time
+	bytes int64
+}
+
 type ConflictError struct {
 	Detail models.ConflictDetail
 }
@@ -81,14 +101,46 @@ type DownloadJob struct {
 	command         string
 	argv            []string
 	lastMessageAt   string
-	cancelCh        chan struct{}
-	cancelClosed    bool
-	retryNowCh      chan struct{}
-	diagnosticTail  []string
+	cancelCh           chan struct{}
+	cancelClosed       bool
+	retryNowCh         chan struct{}
+	diagnosticTail     []string
+	expectedStreams    []string
+	streamProgress     map[string]*streamProgressState
+	speedWindow        []speedSample
+	lastStream         string
+	lastStreamBytes    int64
+	lastByteIncreaseAt time.Time
+}
+
+func (j *DownloadJob) resetAttemptRuntimeLocked(clearProgress bool) {
+	j.reason = ""
+	j.returnCode = nil
+	j.nextRetryAt = ""
+	j.speed = nil
+	j.eta = nil
+	j.diagnosticTail = nil
+	j.expectedStreams = nil
+	j.streamProgress = make(map[string]*streamProgressState)
+	j.speedWindow = nil
+	j.lastStream = ""
+	j.lastStreamBytes = 0
+	j.lastByteIncreaseAt = time.Time{}
+	if clearProgress {
+		j.progress = nil
+		j.downloadedBytes = nil
+		j.totalBytes = nil
+		j.stream = ""
+	}
 }
 
 func (j *DownloadJob) appendDiag(line string) {
-	if len(j.diagnosticTail) >= 80 {
+	if strings.HasPrefix(line, "__YTM_PROGRESS__") ||
+		strings.HasPrefix(line, "__YTM_SELECTION__") ||
+		strings.HasPrefix(line, "__YTM_RESULT__") {
+		return
+	}
+	if len(j.diagnosticTail) >= diagnosticTailLimit {
 		copy(j.diagnosticTail, j.diagnosticTail[1:])
 		j.diagnosticTail[len(j.diagnosticTail)-1] = line
 		return
@@ -394,26 +446,38 @@ func (pm *ProcessManager) loadJobs() {
 		if argv == nil {
 			argv = []string{}
 		}
+		progress := copyFloatPtr(raw.Progress)
+		if status == "success" {
+			p := 100.0
+			progress = &p
+		} else if status == "error" && progress != nil && *progress >= 100.0 && raw.Stage != "postprocessing" {
+			progress = nil
+		}
 		job := &DownloadJob{
-			id:             raw.ID,
-			request:        req,
-			outputTemplate: raw.OutputTemplate,
-			status:         status,
-			attempt:        raw.Attempt,
-			resolvedFormat: raw.ResolvedFormat,
-			returnCode:     raw.ReturnCode,
-			reason:         reason,
-			stage:          raw.Stage,
-			result:         resMap,
-			attempts:       attempts,
-			manifest:       manifest,
-			startedAt:      raw.StartedAt,
-			completedAt:    raw.CompletedAt,
-			command:        raw.Command,
-			argv:           argv,
-			lastMessageAt:  raw.LastMessageAt,
-			cancelCh:       make(chan struct{}),
-			retryNowCh:     make(chan struct{}, 1),
+			id:              raw.ID,
+			request:         req,
+			outputTemplate:  raw.OutputTemplate,
+			status:          status,
+			attempt:         raw.Attempt,
+			resolvedFormat:  raw.ResolvedFormat,
+			returnCode:      raw.ReturnCode,
+			reason:          reason,
+			progress:        progress,
+			downloadedBytes: copyInt64Ptr(raw.DownloadedBytes),
+			totalBytes:      copyInt64Ptr(raw.TotalBytes),
+			stream:          raw.Stream,
+			stage:           raw.Stage,
+			result:          resMap,
+			attempts:        attempts,
+			manifest:        manifest,
+			startedAt:       raw.StartedAt,
+			completedAt:     raw.CompletedAt,
+			command:         raw.Command,
+			argv:            argv,
+			lastMessageAt:   raw.LastMessageAt,
+			cancelCh:        make(chan struct{}),
+			retryNowCh:      make(chan struct{}, 1),
+			streamProgress:  make(map[string]*streamProgressState),
 		}
 		if job.stage == "" {
 			job.stage = status
@@ -724,6 +788,7 @@ func (pm *ProcessManager) StartDownload(req models.DownloadRequest) (string, err
 		startedAt:      nowISO(),
 		cancelCh:       make(chan struct{}),
 		retryNowCh:     make(chan struct{}, 1),
+		streamProgress: make(map[string]*streamProgressState),
 	}
 	pm.jobs[job.id] = job
 	runID := pm.claimLocked(job)
@@ -784,8 +849,7 @@ func (pm *ProcessManager) workerBody(job *DownloadJob) {
 		job.attemptID = currentID
 		job.status = "preparing"
 		job.stage = "preparing"
-		job.nextRetryAt = ""
-		job.diagnosticTail = nil
+		job.resetAttemptRuntimeLocked(true)
 		req := job.request
 		resuming := job.resuming
 		outTemplate := job.outputTemplate
@@ -910,6 +974,8 @@ func (pm *ProcessManager) workerBody(job *DownloadJob) {
 		job.status = "retry_wait"
 		job.stage = "retry_wait"
 		job.nextRetryAt = nextAt
+		job.speed = nil
+		job.eta = nil
 		select {
 		case <-job.retryNowCh:
 		default:
@@ -992,6 +1058,36 @@ func (pm *ProcessManager) runAttempt(job *DownloadJob, args []string, attemptID 
 		pm.terminateJobProcess(job)
 	}
 
+	stopSpeedWatch := make(chan struct{})
+	defer close(stopSpeedWatch)
+	go func() {
+		ticker := time.NewTicker(speedTickInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopSpeedWatch:
+				return
+			case now := <-ticker.C:
+				pm.mu.Lock()
+				if job.attemptID != attemptID || job.status != "downloading" {
+					pm.mu.Unlock()
+					continue
+				}
+				stalled := !job.lastByteIncreaseAt.IsZero() && now.Sub(job.lastByteIncreaseAt) >= speedStallThreshold
+				if stalled && (job.speed == nil || *job.speed > 0) {
+					zero := 0.0
+					job.speed = &zero
+					job.eta = nil
+					pub := job.publicLocked()
+					pm.mu.Unlock()
+					pm.Emit("job", "progress", job.id, map[string]any{"job": pub})
+				} else {
+					pm.mu.Unlock()
+				}
+			}
+		}
+	}()
+
 	var resultPath string
 	scanDone := make(chan struct{})
 	go func() {
@@ -1015,6 +1111,7 @@ func (pm *ProcessManager) runAttempt(job *DownloadJob, args []string, attemptID 
 				if needTransition {
 					job.status = "downloading"
 					job.stage = "downloading"
+					job.reason = ""
 				}
 				pm.mu.Unlock()
 				if needTransition {
@@ -1025,6 +1122,8 @@ func (pm *ProcessManager) runAttempt(job *DownloadJob, args []string, attemptID 
 				pm.mu.Lock()
 				job.status = "postprocessing"
 				job.stage = "postprocessing"
+				job.speed = nil
+				job.eta = nil
 				pm.mu.Unlock()
 				pm.publishJob(job, "Завершение обработки")
 				resultPath = strings.TrimSpace(strings.TrimPrefix(text, "__YTM_RESULT__"))
@@ -1034,10 +1133,25 @@ func (pm *ProcessManager) runAttempt(job *DownloadJob, args []string, attemptID 
 				if needPost {
 					job.status = "postprocessing"
 					job.stage = "postprocessing"
+					job.speed = nil
+					job.eta = nil
 				}
 				pm.mu.Unlock()
 				if needPost {
 					pm.publishJob(job, "Обработка ffmpeg")
+				}
+			} else if strings.Contains(text, "[download] Got error:") || strings.HasPrefix(text, "Sleeping ") {
+				pm.mu.Lock()
+				if job.attemptID == attemptID && job.status == "downloading" && (job.speed == nil || *job.speed > 0) {
+					zero := 0.0
+					job.speed = &zero
+					job.eta = nil
+					job.speedWindow = nil
+					pub := job.publicLocked()
+					pm.mu.Unlock()
+					pm.Emit("job", "progress", job.id, map[string]any{"job": pub})
+				} else {
+					pm.mu.Unlock()
 				}
 			}
 		}
@@ -1075,6 +1189,7 @@ func (pm *ProcessManager) handleSelectionLine(job *DownloadJob, rawJSON string) 
 		return
 	}
 	selected := ""
+	var expectedStreams []string
 	if streams, ok := arr[1].([]any); ok && len(streams) > 0 {
 		parts := make([]string, 0, len(streams))
 		allStrings := true
@@ -1088,18 +1203,31 @@ func (pm *ProcessManager) handleSelectionLine(job *DownloadJob, rawJSON string) 
 		}
 		if allStrings && len(parts) > 0 {
 			selected = strings.Join(parts, "+")
+			expectedStreams = parts
 		}
 	}
 	if selected == "" {
 		if fid, ok := arr[0].(string); ok {
 			selected = fid
+			if fid != "" {
+				expectedStreams = strings.Split(fid, "+")
+			}
 		}
 	}
-	if selected != "" && ytdlp.ExplicitFormat(selected) {
+	if selected != "" {
+		shouldPersist := false
 		pm.mu.Lock()
-		job.resolvedFormat = selected
+		if len(expectedStreams) > 0 {
+			job.expectedStreams = expectedStreams
+		}
+		if ytdlp.ExplicitFormat(selected) {
+			job.resolvedFormat = selected
+			shouldPersist = true
+		}
 		pm.mu.Unlock()
-		_ = pm.persist()
+		if shouldPersist {
+			_ = pm.persist()
+		}
 	}
 }
 
@@ -1124,7 +1252,75 @@ func parseProgressInt64(s string) *int64 {
 	return &v
 }
 
+func (j *DownloadJob) computeOverallProgressLocked() (pct *float64, downloaded *int64, total *int64) {
+	if len(j.streamProgress) == 0 {
+		return nil, nil, nil
+	}
+	expectedCount := len(j.expectedStreams)
+	if expectedCount < len(j.streamProgress) {
+		expectedCount = len(j.streamProgress)
+	}
+	if expectedCount <= 1 {
+		for _, st := range j.streamProgress {
+			dl := st.downloaded
+			downloaded = &dl
+			if st.hasTotal && st.total > 0 {
+				tot := st.total
+				total = &tot
+			}
+			if st.hasPct {
+				p := math.Max(0, math.Min(100, st.pct))
+				pct = &p
+			}
+			return pct, downloaded, total
+		}
+	}
+
+	var sumDL int64
+	var sumTotal int64
+	knownTotals := 0
+	var sumPct float64
+	knownPcts := 0
+
+	for _, st := range j.streamProgress {
+		sumDL += st.downloaded
+		if st.hasTotal && st.total > 0 {
+			sumTotal += st.total
+			knownTotals++
+		}
+		if st.hasPct {
+			sumPct += math.Max(0, math.Min(100, st.pct))
+			knownPcts++
+		}
+	}
+
+	downloaded = &sumDL
+	if knownTotals == expectedCount && sumTotal > 0 {
+		total = &sumTotal
+		p := math.Round(float64(sumDL)*10000.0/float64(sumTotal)) / 100.0
+		p = math.Max(0, math.Min(100, p))
+		pct = &p
+		return pct, downloaded, total
+	}
+	if knownTotals > 0 && sumTotal > 0 {
+		total = &sumTotal
+	}
+	if knownPcts > 0 {
+		p := math.Round((sumPct/float64(expectedCount))*100.0) / 100.0
+		if knownPcts < expectedCount && p >= 100.0 {
+			p = 99.9
+		}
+		p = math.Max(0, math.Min(100, p))
+		pct = &p
+	}
+	return pct, downloaded, total
+}
+
 func (pm *ProcessManager) handleProgressLine(job *DownloadJob, value string, attemptID string) {
+	pm.handleProgressLineAt(job, value, attemptID, time.Now())
+}
+
+func (pm *ProcessManager) handleProgressLineAt(job *DownloadJob, value string, attemptID string, now time.Time) {
 	fields := strings.Split(value, "|")
 	if len(fields) < 5 {
 		return
@@ -1134,17 +1330,15 @@ func (pm *ProcessManager) handleProgressLine(job *DownloadJob, value string, att
 	if total == nil {
 		total = parseProgressInt64(fields[2])
 	}
-	speed := parseProgressFloat(fields[3])
+	reportedSpeed := parseProgressFloat(fields[3])
 	eta := parseProgressFloat(fields[4])
 	stream := ""
 	if len(fields) > 5 {
-		stream = fields[5]
+		stream = strings.TrimSpace(fields[5])
 	}
-
-	var pct *float64
-	if downloaded != nil && total != nil && *total > 0 {
-		p := math.Round(float64(*downloaded)*10000.0/float64(*total)) / 100.0
-		pct = &p
+	streamKey := stream
+	if streamKey == "" {
+		streamKey = "_default"
 	}
 
 	pm.mu.Lock()
@@ -1152,12 +1346,95 @@ func (pm *ProcessManager) handleProgressLine(job *DownloadJob, value string, att
 		pm.mu.Unlock()
 		return
 	}
-	job.downloadedBytes = downloaded
-	job.totalBytes = total
-	job.speed = speed
+	if job.streamProgress == nil {
+		job.streamProgress = make(map[string]*streamProgressState)
+	}
+	st, ok := job.streamProgress[streamKey]
+	if !ok {
+		st = &streamProgressState{}
+		job.streamProgress[streamKey] = st
+	}
+	if downloaded != nil {
+		st.downloaded = *downloaded
+	}
+	if total != nil && *total > 0 {
+		st.total = *total
+		st.hasTotal = true
+	}
+	if downloaded != nil && st.hasTotal && st.total > 0 {
+		st.pct = math.Round(float64(*downloaded)*10000.0/float64(st.total)) / 100.0
+		if st.pct < 0 {
+			st.pct = 0
+		} else if st.pct > 100 {
+			st.pct = 100
+		}
+		st.hasPct = true
+	}
+
+	// Real current speed tracking via sliding window on active stream bytes
+	if streamKey != job.lastStream {
+		job.lastStream = streamKey
+		job.speedWindow = nil
+		job.lastStreamBytes = 0
+		if downloaded != nil {
+			job.lastStreamBytes = *downloaded
+			job.lastByteIncreaseAt = now
+		}
+	}
+
+	var liveSpeed *float64
+	if downloaded != nil {
+		if *downloaded < job.lastStreamBytes {
+			// Stream restarted (e.g. internal retry)
+			job.speedWindow = nil
+			job.lastStreamBytes = *downloaded
+			job.lastByteIncreaseAt = now
+		} else if *downloaded > job.lastStreamBytes || len(job.speedWindow) == 0 {
+			job.lastStreamBytes = *downloaded
+			job.lastByteIncreaseAt = now
+		}
+
+		job.speedWindow = append(job.speedWindow, speedSample{at: now, bytes: *downloaded})
+		cutoff := now.Add(-speedWindowDuration)
+		trimIdx := 0
+		for trimIdx+1 < len(job.speedWindow) && job.speedWindow[trimIdx+1].at.Before(cutoff) {
+			trimIdx++
+		}
+		if trimIdx > 0 {
+			job.speedWindow = append([]speedSample(nil), job.speedWindow[trimIdx:]...)
+		}
+
+		if !job.lastByteIncreaseAt.IsZero() && now.Sub(job.lastByteIncreaseAt) >= speedStallThreshold {
+			zero := 0.0
+			liveSpeed = &zero
+			eta = nil
+		} else if len(job.speedWindow) >= 2 {
+			first := job.speedWindow[0]
+			dt := now.Sub(first.at).Seconds()
+			db := *downloaded - first.bytes
+			if dt >= 0.4 && db >= 0 {
+				s := float64(db) / dt
+				liveSpeed = &s
+			}
+		}
+	}
+	if liveSpeed == nil {
+		if reportedSpeed != nil && *reportedSpeed >= 0 {
+			s := *reportedSpeed
+			liveSpeed = &s
+		} else {
+			zero := 0.0
+			liveSpeed = &zero
+		}
+	}
+
+	overallPct, overallDL, overallTotal := job.computeOverallProgressLocked()
+	job.downloadedBytes = overallDL
+	job.totalBytes = overallTotal
+	job.speed = liveSpeed
 	job.eta = eta
 	job.stream = stream
-	job.progress = pct
+	job.progress = overallPct
 	pub := job.publicLocked()
 	pm.mu.Unlock()
 
@@ -1308,11 +1585,20 @@ func (pm *ProcessManager) finish(job *DownloadJob, status, reason, outputPath st
 	}
 
 	pm.mu.Lock()
+	prevStage := job.stage
 	job.status = status
 	job.stage = status
 	job.reason = reason
 	job.nextRetryAt = ""
 	job.completedAt = completedAt
+	job.speed = nil
+	job.eta = nil
+	if status == "success" {
+		p := 100.0
+		job.progress = &p
+	} else if status == "error" && job.progress != nil && *job.progress >= 100.0 && prevStage != "postprocessing" {
+		job.progress = nil
+	}
 	if len(resMap) > 0 {
 		job.result = resMap
 	}
@@ -1399,6 +1685,8 @@ func (pm *ProcessManager) Retry(jobID string) (bool, error) {
 			pm.mu.Unlock()
 			return false, nil
 		}
+		job.reason = ""
+		job.nextRetryAt = ""
 		select {
 		case job.retryNowCh <- struct{}{}:
 		default:
@@ -1420,7 +1708,7 @@ func (pm *ProcessManager) Retry(jobID string) (bool, error) {
 	job.status = "queued"
 	job.stage = "queued"
 	job.completedAt = ""
-	job.nextRetryAt = ""
+	job.resetAttemptRuntimeLocked(true)
 	runID := pm.claimLocked(job)
 	pm.mu.Unlock()
 

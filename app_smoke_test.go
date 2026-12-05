@@ -8,6 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"yt-dlp-manager/internal/models"
+	"yt-dlp-manager/internal/paths"
+	"yt-dlp-manager/internal/procutil"
 )
 
 func TestAppEnvironmentDataCompatibilityAndMediaHandler(t *testing.T) {
@@ -142,5 +146,92 @@ func TestAppEnvironmentDataCompatibilityAndMediaHandler(t *testing.T) {
 	handler.ServeHTTP(thumbRec, thumbReq)
 	if thumbRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing thumb target, got %d", thumbRec.Code)
+	}
+}
+
+func TestTrimVideoRemoveFragmentOperations(t *testing.T) {
+	ff := paths.ResolveFfmpeg()
+	fp := paths.ResolveFfprobe()
+	if !ff.Exists || !fp.Exists {
+		t.Skip("ffmpeg/ffprobe not available")
+	}
+
+	app := NewApp()
+	tmpDir := t.TempDir()
+	sample := filepath.Join(tmpDir, "sample'clip.mp4")
+
+	// Generate a 10-second synthetic H.264 + AAC clip with keyframes every 2s (gop=50 at 25fps)
+	genCmd := procutil.Command(
+		ff.Path,
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc=duration=10:size=320x240:rate=25",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+		"-c:v", "mpeg4", "-g", "50", "-sc_threshold", "0", "-pix_fmt", "yuv420p",
+		"-c:a", "aac", "-shortest",
+		sample,
+	)
+	if out, err := genCmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to generate synthetic test video: %v (%s)", err, string(out))
+	}
+
+	// 0. Deleting entire video must fail
+	if _, err := app.TrimVideo(models.TrimVideoRequest{
+		FilePath:     sample,
+		StartSeconds: 0,
+		EndSeconds:   10,
+		Mode:         "remove",
+	}); err == nil {
+		t.Fatalf("expected error when deleting entire video")
+	}
+
+	// 1. Cut middle [2.1, 6.1] -> split [0..2] + [6..10] -> ~6s
+	resMid, err := app.TrimVideo(models.TrimVideoRequest{
+		FilePath:     sample,
+		StartSeconds: 2.1,
+		EndSeconds:   6.1,
+		Mode:         "remove",
+	})
+	if err != nil {
+		t.Fatalf("middle cut failed: %v", err)
+	}
+	if resMid.Operation != "cut_middle" {
+		t.Fatalf("expected operation cut_middle, got %q", resMid.Operation)
+	}
+	if resMid.Duration < 5.0 || resMid.Duration > 7.0 {
+		t.Fatalf("expected ~6s duration after middle cut, got %.2fs", resMid.Duration)
+	}
+
+	// 2. Cut from start [0, 2.0] -> trim_start -> ~4s
+	resStart, err := app.TrimVideo(models.TrimVideoRequest{
+		FilePath:     sample,
+		StartSeconds: 0,
+		EndSeconds:   2.0,
+		Mode:         "remove",
+	})
+	if err != nil {
+		t.Fatalf("start cut failed: %v", err)
+	}
+	if resStart.Operation != "trim_start" {
+		t.Fatalf("expected operation trim_start, got %q", resStart.Operation)
+	}
+	if resStart.Duration < 3.0 || resStart.Duration > 5.0 {
+		t.Fatalf("expected ~4s duration after start cut, got %.2fs", resStart.Duration)
+	}
+
+	// 3. Cut from end [2.0, resStart.Duration] -> trim_end -> ~2s
+	resEnd, err := app.TrimVideo(models.TrimVideoRequest{
+		FilePath:     sample,
+		StartSeconds: 2.0,
+		EndSeconds:   resStart.Duration,
+		Mode:         "remove",
+	})
+	if err != nil {
+		t.Fatalf("end cut failed: %v", err)
+	}
+	if resEnd.Operation != "trim_end" {
+		t.Fatalf("expected operation trim_end, got %q", resEnd.Operation)
+	}
+	if resEnd.Duration < 1.5 || resEnd.Duration > 2.5 {
+		t.Fatalf("expected ~2s duration after end cut, got %.2fs", resEnd.Duration)
 	}
 }

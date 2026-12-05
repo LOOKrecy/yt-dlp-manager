@@ -386,6 +386,7 @@ type TrimVideoRequest struct {
 	FilePath     string  `json:"file_path"`
 	StartSeconds float64 `json:"start_seconds"`
 	EndSeconds   float64 `json:"end_seconds"`
+	Mode         string  `json:"mode,omitempty"`
 }
 
 type TrimVideoResponse struct {
@@ -395,6 +396,7 @@ type TrimVideoResponse struct {
 	Duration       float64 `json:"duration"`
 	EffectiveStart float64 `json:"effective_start"`
 	EffectiveEnd   float64 `json:"effective_end"`
+	Operation      string  `json:"operation,omitempty"`
 	PreviewURL     string  `json:"preview_url"`
 	ThumbnailURL   string  `json:"thumbnail_url"`
 }

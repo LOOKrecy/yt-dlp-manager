@@ -34,6 +34,7 @@ const state = {
   formatRequestId: 0,
   selectedLogJob: '',
   logOffset: 0,
+  logRequestSeq: 0,
   followLog: true,
   logTimer: null,
   sectionTimeUnit: 'minutes',
@@ -70,6 +71,30 @@ function bytes(n) {
   const u = [t('units.b'), t('units.kib'), t('units.mib'), t('units.gib')];
   while (n >= 1024 && i < 3) { n /= 1024; i++; }
   return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
+}
+
+function formatSpeed(bps) {
+  if (bps == null || !Number.isFinite(bps) || bps < 0) return '';
+  if (bps === 0) return `0 ${t('units.b')}${t('jobs.speed_suffix')}`;
+  return `${bytes(bps)}${t('jobs.speed_suffix')}`;
+}
+
+async function copyTextToClipboard(text) {
+  const str = String(text ?? '');
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(str);
+      return;
+    } catch {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = str;
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
 }
 
 function getJobColor(jobId) {
@@ -110,6 +135,9 @@ function hideMessage() {
 }
 
 function switchTab(name) {
+  if (name !== 'logs' && state.selectedLogJob) {
+    closeJobLog();
+  }
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === name));
   document.querySelectorAll('.panel').forEach(x => x.classList.toggle('active', x.id === name));
   if (name === 'result') {
@@ -1052,51 +1080,276 @@ async function startDownload() {
   await performDownload();
 }
 
-/* ==================== Jobs Rendering ==================== */
+/* ==================== Jobs Rendering & Inline Logs ==================== */
 
 function localizedStatus(code) {
   const translated = t(`status.${code}`);
   return translated === `status.${code}` ? code : translated;
 }
 
+function computeJobDisplay(j) {
+  const stageLabel = localizedStatus(j.stage || j.status);
+  const hasProgress = typeof j.progress === 'number' && Number.isFinite(j.progress);
+  const clampedPct = hasProgress ? Math.max(0, Math.min(100, j.progress)) : 0;
+
+  let statusClass = '';
+  let statusParts = [stageLabel];
+  let barWidth = 0;
+  let barClass = 'job-progress-fill';
+
+  if (j.status === 'success') {
+    statusClass = 'is-success';
+    statusParts.push('100%');
+    barWidth = 100;
+    barClass += ' is-success';
+  } else if (j.status === 'downloading') {
+    if (hasProgress) {
+      statusParts.push(`${clampedPct.toFixed(1)}%`);
+      barWidth = clampedPct;
+    } else if (j.downloaded_bytes > 0) {
+      statusParts.push(bytes(j.downloaded_bytes));
+      barClass += ' indeterminate';
+    } else {
+      statusParts.push(t('jobs.size_unknown'));
+      barClass += ' indeterminate';
+    }
+    const spd = formatSpeed(j.speed == null ? 0 : j.speed);
+    if (spd) statusParts.push(spd);
+  } else if (j.status === 'preparing' || j.status === 'postprocessing') {
+    barClass += ' indeterminate';
+  } else if (j.status === 'queued') {
+    barWidth = 0;
+  } else if (j.status === 'retry_wait') {
+    statusClass = 'is-warn';
+    if (hasProgress && clampedPct > 0 && clampedPct < 100) {
+      statusParts.push(`${clampedPct.toFixed(1)}%`);
+      barWidth = clampedPct;
+    }
+    statusParts.push(formatSpeed(0));
+    barClass += ' is-warn';
+  } else if (j.status === 'error') {
+    statusClass = 'is-error';
+    if (hasProgress && clampedPct > 0 && clampedPct < 100) {
+      statusParts.push(`${clampedPct.toFixed(1)}%`);
+      barWidth = clampedPct;
+    }
+    barClass += ' is-error';
+  } else if (j.status === 'stopped' || j.status === 'interrupted') {
+    if (hasProgress && clampedPct > 0 && clampedPct < 100) {
+      statusParts.push(`${clampedPct.toFixed(1)}%`);
+      barWidth = clampedPct;
+    }
+    barClass += ' is-stopped';
+  }
+
+  let noticeText = '';
+  let noticeClass = '';
+  if (j.status === 'error') {
+    noticeText = j.reason || '';
+    noticeClass = 'is-error';
+  } else if (j.status === 'retry_wait') {
+    const retryInfo = t('jobs.retry_scheduled', {
+      time: j.next_retry_at || '',
+      current: j.attempt,
+      total: Math.max(j.attempt, j.max_restarts + 1)
+    });
+    noticeText = [j.reason, retryInfo].filter(Boolean).join(' · ');
+    noticeClass = 'is-warn';
+  } else if (j.status === 'stopped' || j.status === 'interrupted') {
+    noticeText = j.reason || '';
+    noticeClass = 'is-muted';
+  }
+
+  const maxTotal = j.max_restarts + 1;
+  const attemptText = j.attempt > maxTotal
+    ? t('jobs.attempt_simple', { current: j.attempt })
+    : t('jobs.attempt_label', { current: j.attempt, total: maxTotal });
+
+  return {
+    statusText: statusParts.join(' · '),
+    statusClass,
+    barWidth,
+    barClass,
+    noticeText,
+    noticeClass,
+    attemptText
+  };
+}
+
+function buildJobLogDrawer(j) {
+  const drawer = document.createElement('div');
+  drawer.className = 'job-log-drawer';
+  drawer.dataset.drawerFor = j.id;
+  drawer.innerHTML = `
+    <div class="job-log-head">
+      <p class="job-log-meta"></p>
+      <div class="actions">
+        <button type="button" class="small" data-copy-job-cmd="${esc(j.id)}">${esc(t('jobs.copy_command'))}</button>
+        <button type="button" class="small" data-copy-job-log="${esc(j.id)}">${esc(t('jobs.copy_log'))}</button>
+        <button type="button" class="small" data-close-job-log="${esc(j.id)}">${esc(t('jobs.hide_log'))}</button>
+      </div>
+    </div>
+    <label class="job-log-cmd-label">
+      <span class="field-label">${esc(t('jobs.command_label'))}</span>
+      <input class="job-log-cmd-input" readonly>
+    </label>
+    <pre class="job-log-output"></pre>
+  `;
+  const pre = drawer.querySelector('.job-log-output');
+  pre.addEventListener('scroll', () => {
+    state.followLog = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+  });
+  return drawer;
+}
+
+function syncJobLogDrawerHeader(card, j, lastMsgOverride = '') {
+  const drawer = card?.querySelector('.job-log-drawer');
+  if (!drawer) return;
+  const cmdInput = drawer.querySelector('.job-log-cmd-input');
+  if (cmdInput && cmdInput.value !== (j.command || '')) {
+    cmdInput.value = j.command || '';
+  }
+  const meta = drawer.querySelector('.job-log-meta');
+  if (meta) {
+    meta.textContent = t('jobs.log_meta', {
+      name: j.filename || j.url,
+      attempt: j.attempt,
+      last: lastMsgOverride || j.last_message_at || t('jobs.log_meta_none')
+    });
+  }
+}
+
+function updateJobCardDOM(card, j) {
+  const color = getJobColor(j.id);
+  const info = computeJobDisplay(j);
+  const isActive = ACTIVE_STATUSES.includes(j.status);
+  const canRetry = ['retry_wait', 'error', 'interrupted', 'stopped'].includes(j.status) && (!j.worker_active || j.status === 'retry_wait');
+  const isLogOpen = state.selectedLogJob === j.id;
+
+  card.classList.toggle('is-log-open', isLogOpen);
+
+  const dot = card.querySelector('.job-color-dot');
+  if (dot) dot.style.background = color;
+
+  const titleEl = card.querySelector('.job-title-text');
+  if (titleEl) titleEl.textContent = j.filename || j.url;
+
+  const statusEl = card.querySelector('.job-status');
+  if (statusEl) {
+    statusEl.className = `job-status ${info.statusClass}`.trim();
+    statusEl.textContent = info.statusText;
+  }
+
+  const fillEl = card.querySelector('.job-progress-fill');
+  if (fillEl) {
+    fillEl.className = info.barClass;
+    fillEl.style.width = `${info.barWidth}%`;
+  }
+
+  const noticeSlot = card.querySelector('.job-notice-slot');
+  if (noticeSlot) {
+    if (info.noticeText) {
+      let noticeEl = noticeSlot.firstElementChild;
+      if (!noticeEl) {
+        noticeEl = document.createElement('div');
+        noticeSlot.appendChild(noticeEl);
+      }
+      noticeEl.className = `job-notice ${info.noticeClass}`;
+      noticeEl.textContent = info.noticeText;
+    } else if (noticeSlot.childNodes.length) {
+      noticeSlot.innerHTML = '';
+    }
+  }
+
+  const metaEl = card.querySelector('.job-meta');
+  if (metaEl) {
+    const actionsSig = `${isActive ? 1 : 0}|${canRetry ? (j.status === 'stopped' ? 2 : 1) : 0}|${isLogOpen ? 1 : 0}|${info.attemptText}|${I18n.getLanguage()}`;
+    if (metaEl.dataset.sig !== actionsSig) {
+      metaEl.dataset.sig = actionsSig;
+      const actions =
+        (isActive ? `<button class="danger small" data-stop-job="${esc(j.id)}">${esc(t('jobs.stop'))}</button>` : '') +
+        (canRetry ? `<button class="small" data-retry-job="${esc(j.id)}">${esc(j.status === 'stopped' ? t('jobs.continue') : t('jobs.retry_now'))}</button>` : '') +
+        `<button class="small${isLogOpen ? ' log-toggle-active' : ''}" data-log-job="${esc(j.id)}" aria-expanded="${isLogOpen ? 'true' : 'false'}">${esc(isLogOpen ? t('jobs.log_open') : t('jobs.log'))}</button>`;
+      metaEl.innerHTML = `<span>${esc(info.attemptText)}</span>${actions}`;
+    }
+  }
+
+  const drawerSlot = card.querySelector('.job-log-drawer-slot');
+  if (drawerSlot) {
+    if (isLogOpen) {
+      let drawer = drawerSlot.querySelector('.job-log-drawer');
+      if (!drawer || drawer.dataset.drawerFor !== j.id) {
+        drawerSlot.innerHTML = '';
+        drawer = buildJobLogDrawer(j);
+        drawerSlot.appendChild(drawer);
+      }
+      syncJobLogDrawerHeader(card, j);
+    } else if (drawerSlot.childNodes.length) {
+      drawerSlot.innerHTML = '';
+    }
+  }
+}
+
+function createJobCardDOM(j) {
+  const card = document.createElement('article');
+  card.className = 'job-card';
+  card.dataset.job = j.id;
+  card.innerHTML = `
+    <div class="job-head">
+      <strong class="job-title-wrap">
+        <span class="job-color-dot"></span>
+        <span class="job-title-text"></span>
+      </strong>
+      <span class="job-status"></span>
+    </div>
+    <div class="job-progress-wrap">
+      <div class="job-progress-fill"></div>
+    </div>
+    <div class="job-notice-slot"></div>
+    <div class="job-meta"></div>
+    <div class="job-log-drawer-slot"></div>
+  `;
+  updateJobCardDOM(card, j);
+  return card;
+}
+
 function renderJobs(d) {
   state.jobs = d.jobs || [];
   renderActiveJobsHeader(state.jobs);
 
-  $('jobsList').innerHTML = state.jobs.length ? state.jobs.map(j => {
-    const color = getJobColor(j.id);
-    const pct = j.progress == null ? t('jobs.size_unknown') : `${j.progress.toFixed(1)}%`;
-    const pctWidth = j.progress == null ? 0 : Math.max(0, Math.min(100, j.progress));
-    const retry = j.status === 'retry_wait'
-      ? t('jobs.retry_scheduled', { time: j.next_retry_at, current: j.attempt, total: j.max_restarts + 1 })
-      : '';
-    const isActive = ACTIVE_STATUSES.includes(j.status);
-    const canRetry = ['retry_wait', 'error', 'interrupted', 'stopped'].includes(j.status) && (!j.worker_active || j.status === 'retry_wait');
-    const actions =
-      (isActive ? `<button class="danger small" data-stop-job="${esc(j.id)}">${esc(t('jobs.stop'))}</button>` : '') +
-      (canRetry ? `<button class="small" data-retry-job="${esc(j.id)}">${esc(j.status === 'stopped' ? t('jobs.continue') : t('jobs.retry_now'))}</button>` : '') +
-      `<button class="small" data-log-job="${esc(j.id)}">${esc(t('jobs.log'))}</button>`;
-    const stageLabel = localizedStatus(j.stage || j.status);
+  if (state.selectedLogJob && !state.jobs.some(j => j.id === state.selectedLogJob)) {
+    closeJobLog(false);
+  }
 
-    // Colored dot correlates with header Active Jobs bar; progress bar itself uses standard primary color.
-    return `<article class="job-card" data-job="${esc(j.id)}">
-      <div class="job-head">
-        <strong class="job-title-wrap">
-          <span class="job-color-dot" style="background:${color}"></span>
-          <span>${esc(j.filename || j.url)}</span>
-        </strong>
-        <span class="job-status">${esc(stageLabel)} · ${esc(pct)}${j.speed ? ` · ${esc(bytes(j.speed))}${esc(t('jobs.speed_suffix'))}` : ''}</span>
-      </div>
-      <div class="job-progress-wrap">
-        <div class="job-progress-fill" style="width:${pctWidth}%"></div>
-      </div>
-      ${(j.reason || retry) ? `<div class="job-error">${esc(j.reason || retry)}</div>` : ''}
-      <div class="job-meta">
-        <span>${esc(t('jobs.attempt_label', { current: j.attempt, total: j.max_restarts + 1 }))}</span>
-        ${actions}
-      </div>
-    </article>`;
-  }).join('') : `<p class="hint-text">${esc(t('jobs.empty'))}</p>`;
+  const listEl = $('jobsList');
+  if (!state.jobs.length) {
+    listEl.innerHTML = `<p class="hint-text">${esc(t('jobs.empty'))}</p>`;
+  } else {
+    const existingMap = new Map();
+    listEl.querySelectorAll(':scope > .job-card[data-job]').forEach(el => {
+      existingMap.set(el.dataset.job, el);
+    });
+    // Remove empty placeholder if present
+    listEl.querySelectorAll(':scope > :not(.job-card)').forEach(el => el.remove());
+
+    const activeIds = new Set(state.jobs.map(j => j.id));
+    existingMap.forEach((el, id) => {
+      if (!activeIds.has(id)) el.remove();
+    });
+
+    state.jobs.forEach((j, idx) => {
+      let card = existingMap.get(j.id);
+      if (!card) {
+        card = createJobCardDOM(j);
+      } else {
+        updateJobCardDOM(card, j);
+      }
+      const currentAtIdx = listEl.children[idx];
+      if (currentAtIdx !== card) {
+        listEl.insertBefore(card, currentAtIdx || null);
+      }
+    });
+  }
 
   const latest = state.jobs
     .filter(j => j.status === 'success' && j.result?.file)
@@ -1109,29 +1362,93 @@ async function refreshLogs() {
   renderJobs(await invoke('GetJobs'));
 }
 
+function getJobCardEl(id) {
+  if (!id) return null;
+  return Array.from($('jobsList').querySelectorAll(':scope > .job-card[data-job]')).find(el => el.dataset.job === id) || null;
+}
+
+function closeJobLog(rerender = true) {
+  clearTimeout(state.logTimer);
+  state.logTimer = null;
+  state.logRequestSeq++;
+  const prevId = state.selectedLogJob;
+  state.selectedLogJob = '';
+  state.logOffset = 0;
+  state.followLog = true;
+  if (rerender && prevId) {
+    const prevJob = state.jobs.find(j => j.id === prevId);
+    const prevCard = getJobCardEl(prevId);
+    if (prevJob && prevCard) updateJobCardDOM(prevCard, prevJob);
+  }
+}
+
+function toggleJobLog(id) {
+  if (state.selectedLogJob === id) {
+    closeJobLog(true);
+    return Promise.resolve();
+  }
+  return showJobLog(id, true);
+}
+
 async function showJobLog(id, reset = true) {
+  if (!id) return;
   if (reset) {
+    const prevId = state.selectedLogJob;
+    clearTimeout(state.logTimer);
+    state.logTimer = null;
+    state.logRequestSeq++;
     state.selectedLogJob = id;
     state.logOffset = 0;
-    $('logOutput').textContent = '';
+    state.followLog = true;
+
+    if (prevId && prevId !== id) {
+      const prevJob = state.jobs.find(j => j.id === prevId);
+      const prevCard = getJobCardEl(prevId);
+      if (prevJob && prevCard) updateJobCardDOM(prevCard, prevJob);
+    }
+    const job = state.jobs.find(j => j.id === id);
+    const card = getJobCardEl(id);
+    if (job && card) {
+      updateJobCardDOM(card, job);
+      const pre = card.querySelector('.job-log-output');
+      if (pre) pre.textContent = '';
+    }
   }
-  const job = state.jobs.find(j => j.id === id);
-  if (job) $('commandLine').value = job.command || '';
+
+  const seq = state.logRequestSeq;
   const d = await invoke('GetJobLog', id, 500, state.logOffset);
+  if (state.selectedLogJob !== id || state.logRequestSeq !== seq) return;
+
+  const job = state.jobs.find(j => j.id === id);
+  const card = getJobCardEl(id);
+  if (!card) return;
+
   if (job) {
-    $('selectedLogMeta').textContent = t('jobs.log_meta', {
-      name: job.filename || job.url,
-      attempt: job.attempt,
-      last: d.last_message_at || job.last_message_at || t('jobs.log_meta_none')
-    });
+    syncJobLogDrawerHeader(card, job, d.last_message_at || '');
   }
-  if (d.lines && d.lines.length) {
-    $('logOutput').textContent += (state.logOffset ? '\n' : '') + d.lines.join('\n');
-    state.logOffset = d.next_offset;
-    if (state.followLog) $('logOutput').scrollTop = $('logOutput').scrollHeight;
+  const pre = card.querySelector('.job-log-output');
+  if (pre) {
+    if (d.lines && d.lines.length) {
+      const hadContent = state.logOffset > 0 && pre.textContent && pre.dataset.empty !== '1';
+      if (pre.dataset.empty === '1') {
+        pre.textContent = '';
+        pre.dataset.empty = '0';
+      }
+      pre.textContent += (hadContent ? '\n' : '') + d.lines.join('\n');
+      state.logOffset = d.next_offset;
+      if (state.followLog) pre.scrollTop = pre.scrollHeight;
+    } else if (state.logOffset === 0 && !pre.textContent) {
+      pre.textContent = t('jobs.log_empty');
+      pre.dataset.empty = '1';
+    }
   }
+
   clearTimeout(state.logTimer);
-  state.logTimer = setTimeout(() => state.selectedLogJob && showJobLog(state.selectedLogJob, false).catch(() => {}), 1000);
+  state.logTimer = setTimeout(() => {
+    if (state.selectedLogJob === id && state.logRequestSeq === seq) {
+      showJobLog(id, false).catch(() => {});
+    }
+  }, 1000);
 }
 
 /* ==================== Results Playlist, Player Modal & Video Trimmer ==================== */
@@ -1241,9 +1558,28 @@ function updateTrimUI(seekTarget = null) {
   const dur = Math.max(0.1, state.trimDuration || 0.1);
   state.trimStart = Math.max(0, Math.min(state.trimStart, dur));
   state.trimEnd = Math.max(0, Math.min(state.trimEnd, dur));
+  if (state.trimEnd < state.trimStart) {
+    state.trimEnd = state.trimStart;
+  }
 
-  $('trimSliderStart').value = String(state.trimStart);
-  $('trimSliderEnd').value = String(state.trimEnd);
+  const s1 = $('trimSliderStart');
+  const s2 = $('trimSliderEnd');
+  s1.value = String(state.trimStart);
+  s2.value = String(state.trimEnd);
+  // Keep the draggable thumb accessible when both thumbs overlap at 0 or at dur.
+  if (Math.abs(state.trimEnd - state.trimStart) < 0.05) {
+    if (state.trimStart >= dur * 0.5) {
+      s1.style.zIndex = '3';
+      s2.style.zIndex = '2';
+    } else {
+      s1.style.zIndex = '2';
+      s2.style.zIndex = '3';
+    }
+  } else {
+    s1.style.zIndex = '2';
+    s2.style.zIndex = '2';
+  }
+
   $('trimStartInput').value = formatSecondsFull(state.trimStart);
   $('trimEndInput').value = formatSecondsFull(state.trimEnd);
 
@@ -1253,13 +1589,39 @@ function updateTrimUI(seekTarget = null) {
   hl.style.left = `${Math.min(leftPct, rightPct)}%`;
   hl.style.width = `${Math.max(0, rightPct - leftPct)}%`;
 
-  const selDur = Math.max(0, state.trimEnd - state.trimStart);
+  const cutDur = Math.max(0, state.trimEnd - state.trimStart);
+  const keepDur = Math.max(0, dur - cutDur);
+  const atStart = state.trimStart <= 0.05;
+  const atEnd = state.trimEnd >= dur - 0.05;
+  const validRange = cutDur >= 0.05 && !(atStart && atEnd);
+
   $('trimDurationSummary').textContent = t('trim.selected_duration', {
-    dur: formatSecondsFull(selDur),
+    cut: formatSecondsFull(cutDur),
+    keep: formatSecondsFull(keepDur),
     total: formatSecondsFull(dur)
   });
 
-  $('trimApplyBtn').disabled = state.trimBusy || state.trimEnd <= state.trimStart + 0.05;
+  const opBadge = $('trimOpBadge');
+  if (opBadge) {
+    if (cutDur < 0.05) {
+      opBadge.className = 'trim-op-badge';
+      opBadge.textContent = t('trim.op_none');
+    } else if (atStart && atEnd) {
+      opBadge.className = 'trim-op-badge is-invalid';
+      opBadge.textContent = t('trim.op_all_invalid');
+    } else if (atStart) {
+      opBadge.className = 'trim-op-badge is-ready';
+      opBadge.textContent = t('trim.op_trim_start');
+    } else if (atEnd) {
+      opBadge.className = 'trim-op-badge is-ready';
+      opBadge.textContent = t('trim.op_trim_end');
+    } else {
+      opBadge.className = 'trim-op-badge is-ready';
+      opBadge.textContent = t('trim.op_cut_middle');
+    }
+  }
+
+  $('trimApplyBtn').disabled = state.trimBusy || !validRange;
 
   if (seekTarget !== null) {
     const v = $('trimVideo');
@@ -1288,7 +1650,7 @@ async function openTrimModal(item) {
     const dur = info.duration > 0 ? info.duration : 1;
     state.trimDuration = dur;
     state.trimStart = 0;
-    state.trimEnd = dur;
+    state.trimEnd = 0;
 
     const s1 = $('trimSliderStart');
     const s2 = $('trimSliderEnd');
@@ -1318,7 +1680,10 @@ async function openTrimModal(item) {
 
 async function applyTrimVideo() {
   if (!state.trimItem || state.trimBusy) return;
-  if (state.trimEnd <= state.trimStart + 0.05) {
+  const dur = Math.max(0.1, state.trimDuration || 0.1);
+  const atStart = state.trimStart <= 0.05;
+  const atEnd = state.trimEnd >= dur - 0.05;
+  if (state.trimEnd <= state.trimStart + 0.05 || (atStart && atEnd)) {
     return showMessage(t('trim.invalid_range'), 'error');
   }
 
@@ -1337,7 +1702,8 @@ async function applyTrimVideo() {
     const res = await invoke('TrimVideo', {
       file_path: state.trimItem.file,
       start_seconds: state.trimStart,
-      end_seconds: state.trimEnd
+      end_seconds: state.trimEnd,
+      mode: 'remove'
     });
     const updatedItem = {
       ...state.trimItem,
@@ -1376,14 +1742,24 @@ function renderHistoryTable() {
     $('historyBody').innerHTML = `<tr><td colspan="7">${esc(t('history.empty'))}</td></tr>`;
     return;
   }
-  $('historyBody').innerHTML = cachedHistoryItems.map((h, i) => `
+  const copyHint = t('history.copy_url_hint');
+  $('historyBody').innerHTML = cachedHistoryItems.map((h, i) => {
+    const fmtDisplay = formatHistoryFormatDisplay(h);
+    const urlText = h.url || '';
+    const fileText = h.output_file || '';
+    const statusText = localizedStatus(h.status);
+    return `
     <tr>
-      <td>${esc((h.datetime || '').replace('T', ' '))}</td>
-      <td>${esc(h.url)}</td>
-      <td>${esc(h.output_file)}</td>
-      <td>${esc(h.mode)}</td>
-      <td>${esc(formatHistoryFormatDisplay(h))}</td>
-      <td>${esc(localizedStatus(h.status))}</td>
+      <td class="history-date">${esc((h.datetime || '').replace('T', ' '))}</td>
+      <td>
+        ${urlText
+          ? `<button type="button" class="history-url-btn" data-copy-history-url="${i}" title="${esc(urlText)} — ${esc(copyHint)}">${esc(urlText)}</button>`
+          : '—'}
+      </td>
+      <td><span class="history-cell-ellipsis" title="${esc(fileText)}">${esc(fileText || '—')}</span></td>
+      <td><span class="history-cell-ellipsis" title="${esc(h.mode || '')}">${esc(h.mode || '—')}</span></td>
+      <td><span class="history-cell-ellipsis" title="${esc(fmtDisplay)}">${esc(fmtDisplay)}</span></td>
+      <td><span class="history-cell-ellipsis" title="${esc(statusText)}">${esc(statusText)}</span></td>
       <td>
         <div class="history-actions">
           <button class="small" data-repeat="${i}">${esc(t('history.repeat'))}</button>
@@ -1391,7 +1767,8 @@ function renderHistoryTable() {
         </div>
       </td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 }
 
 async function loadHistory() {
@@ -1509,9 +1886,16 @@ function setupTooltips() {
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     hideNow();
+    let closedModal = false;
     ['formatsModal', 'resultModal', 'trimModal', 'toolSetupModal'].forEach(id => {
-      if (!$(id).classList.contains('hidden')) closeModal(id);
+      if (!$(id).classList.contains('hidden')) {
+        closeModal(id);
+        closedModal = true;
+      }
     });
+    if (!closedModal && state.selectedLogJob) {
+      closeJobLog(true);
+    }
   });
 }
 
@@ -1766,13 +2150,47 @@ function setup() {
   $('stopBtn').onclick = () => invoke('StopDownload', '').then(refreshLogs).catch(e => showMessage(e.message, 'error'));
 
   $('jobsList').onclick = e => {
+    const closeLog = e.target.closest('[data-close-job-log]');
+    if (closeLog) {
+      closeJobLog(true);
+      return;
+    }
+    const copyCmd = e.target.closest('[data-copy-job-cmd]');
+    if (copyCmd) {
+      const card = copyCmd.closest('.job-card');
+      const val = card?.querySelector('.job-log-cmd-input')?.value || '';
+      copyTextToClipboard(val).then(() => showMessage(t('messages.copied'))).catch(err => showMessage(err.message, 'error'));
+      return;
+    }
+    const copyLog = e.target.closest('[data-copy-job-log]');
+    if (copyLog) {
+      const card = copyLog.closest('.job-card');
+      const pre = card?.querySelector('.job-log-output');
+      const val = pre?.dataset.empty === '1' ? '' : (pre?.textContent || '');
+      copyTextToClipboard(val).then(() => showMessage(t('messages.copied'))).catch(err => showMessage(err.message, 'error'));
+      return;
+    }
+    const log = e.target.closest('[data-log-job]');
+    if (log) {
+      toggleJobLog(log.dataset.logJob).catch(err => showMessage(err.message, 'error'));
+      return;
+    }
     const stop = e.target.closest('[data-stop-job]');
     const retry = e.target.closest('[data-retry-job]');
-    const log = e.target.closest('[data-log-job]');
+    const clickedCard = e.target.closest('.job-card[data-job]');
+    if (state.selectedLogJob && (!clickedCard || clickedCard.dataset.job !== state.selectedLogJob)) {
+      closeJobLog(true);
+    }
     if (stop) invoke('StopDownload', stop.dataset.stopJob).then(refreshLogs).catch(err => showMessage(err.message, 'error'));
     if (retry) retryJob(retry.dataset.retryJob).catch(err => showMessage(err.message, 'error'));
-    if (log) showJobLog(log.dataset.logJob).catch(err => showMessage(err.message, 'error'));
   };
+
+  $('logs').addEventListener('click', e => {
+    if (!state.selectedLogJob) return;
+    if (e.target.closest('.job-card[data-job]')?.dataset.job === state.selectedLogJob) return;
+    if (e.target.closest('[data-log-job]')) return;
+    closeJobLog(true);
+  });
 
   $('refreshResultsBtn').onclick = () => loadAvailableResults().catch(err => showMessage(err.message, 'error'));
   $('resultsPlaylist').onclick = e => {
@@ -1808,35 +2226,53 @@ function setup() {
   $('trimApplyBtn').onclick = () => applyTrimVideo();
 
   $('trimSliderStart').addEventListener('input', e => {
-    const val = parseFloat(e.target.value) || 0;
-    state.trimStart = Math.min(val, Math.max(0, state.trimEnd - 0.1));
+    const val = Math.max(0, Math.min(state.trimDuration, parseFloat(e.target.value) || 0));
+    state.trimStart = val;
+    if (state.trimEnd < state.trimStart) {
+      state.trimEnd = state.trimStart;
+    }
     updateTrimUI(state.trimStart);
   });
   $('trimSliderEnd').addEventListener('input', e => {
-    const val = parseFloat(e.target.value) || 0;
-    state.trimEnd = Math.max(val, Math.min(state.trimDuration, state.trimStart + 0.1));
+    const val = Math.max(0, Math.min(state.trimDuration, parseFloat(e.target.value) || 0));
+    state.trimEnd = val;
+    if (state.trimStart > state.trimEnd) {
+      state.trimStart = state.trimEnd;
+    }
     updateTrimUI(state.trimEnd);
   });
   $('trimStartInput').addEventListener('change', e => {
-    const sec = timeStringToSeconds(e.target.value);
-    state.trimStart = Math.max(0, Math.min(sec, Math.max(0, state.trimEnd - 0.1)));
+    const sec = Math.max(0, Math.min(state.trimDuration, timeStringToSeconds(e.target.value)));
+    state.trimStart = sec;
+    if (state.trimEnd <= state.trimStart + 0.05) {
+      state.trimEnd = state.trimDuration;
+    }
     updateTrimUI(state.trimStart);
   });
   $('trimEndInput').addEventListener('change', e => {
-    const sec = timeStringToSeconds(e.target.value);
-    state.trimEnd = Math.min(state.trimDuration, Math.max(sec, state.trimStart + 0.1));
+    const sec = Math.max(0, Math.min(state.trimDuration, timeStringToSeconds(e.target.value)));
+    state.trimEnd = sec;
+    if (state.trimStart >= state.trimEnd - 0.05) {
+      state.trimStart = 0;
+    }
     updateTrimUI(state.trimEnd);
   });
   $('trimSetStartNowBtn').onclick = () => {
     const v = $('trimVideo');
     if (!v || !Number.isFinite(v.currentTime)) return;
-    state.trimStart = Math.min(v.currentTime, Math.max(0, state.trimEnd - 0.1));
+    state.trimStart = Math.max(0, Math.min(state.trimDuration, v.currentTime));
+    if (state.trimEnd <= state.trimStart + 0.05) {
+      state.trimEnd = state.trimDuration;
+    }
     updateTrimUI();
   };
   $('trimSetEndNowBtn').onclick = () => {
     const v = $('trimVideo');
     if (!v || !Number.isFinite(v.currentTime)) return;
-    state.trimEnd = Math.max(v.currentTime, Math.min(state.trimDuration, state.trimStart + 0.1));
+    state.trimEnd = Math.max(0, Math.min(state.trimDuration, v.currentTime));
+    if (state.trimStart >= state.trimEnd - 0.05) {
+      state.trimStart = 0;
+    }
     updateTrimUI();
   };
 
@@ -1903,12 +2339,10 @@ function setup() {
   $('modalOpenFileBtn').onclick = () => state.lastResult && invoke('OpenFile', state.lastResult.file).catch(err => showMessage(err.message, 'error'));
   $('modalOpenFolderBtn').onclick = () => state.lastResult && invoke('OpenFolder', state.lastResult.folder).catch(err => showMessage(err.message, 'error'));
 
-  $('logOutput').onscroll = () => {
-    state.followLog = $('logOutput').scrollHeight - $('logOutput').scrollTop - $('logOutput').clientHeight < 24;
-  };
-  $('copyCommandBtn').onclick = () => navigator.clipboard.writeText($('commandLine').value).then(() => showMessage(t('messages.copied')));
-  $('copyLogBtn').onclick = () => navigator.clipboard.writeText($('logOutput').textContent).then(() => showMessage(t('messages.copied')));
-  $('clearLogBtn').onclick = () => invoke('ClearLogs').then(() => { $('logOutput').textContent = ''; return refreshLogs(); });
+  $('clearLogBtn').onclick = () => invoke('ClearLogs').then(() => {
+    closeJobLog(true);
+    return refreshLogs();
+  }).catch(err => showMessage(err.message, 'error'));
   $('refreshEnvBtn').onclick = () => refreshEnvironment().catch(err => showMessage(err.message, 'error'));
 
   document.querySelectorAll('[data-tool]').forEach(btn => {
@@ -1917,6 +2351,16 @@ function setup() {
 
   $('clearHistoryBtn').onclick = () => invoke('ClearHistory').then(() => Promise.all([loadHistory(), loadAvailableResults()])).catch(err => showMessage(err.message, 'error'));
   $('historyBody').onclick = e => {
+    const copyUrlBtn = e.target.closest('[data-copy-history-url]');
+    if (copyUrlBtn) {
+      const h = cachedHistoryItems[+copyUrlBtn.dataset.copyHistoryUrl];
+      if (h?.url) {
+        copyTextToClipboard(h.url)
+          .then(() => showMessage(t('history.url_copied'), 'ok'))
+          .catch(err => showMessage(err.message, 'error'));
+      }
+      return;
+    }
     const repeatBtn = e.target.closest('[data-repeat]');
     if (repeatBtn) {
       const h = cachedHistoryItems[+repeatBtn.dataset.repeat];

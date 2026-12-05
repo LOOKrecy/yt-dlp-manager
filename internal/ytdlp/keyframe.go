@@ -49,6 +49,12 @@ type probePacketsPayload struct {
 // FindNearestKeyframe returns the video keyframe timestamp closest to targetSec
 // that lies strictly before endSec (or falls back to targetSec if none found).
 func FindNearestKeyframe(rawOutput string, targetSec, endSec float64) (float64, bool, error) {
+	return FindNearestKeyframeInRange(rawOutput, targetSec, 0, endSec-0.05)
+}
+
+// FindNearestKeyframeInRange returns the video keyframe timestamp closest to targetSec
+// within [minSec, maxSec] inclusive (or falls back to targetSec if none found).
+func FindNearestKeyframeInRange(rawOutput string, targetSec, minSec, maxSec float64) (float64, bool, error) {
 	var payload probePacketsPayload
 	if err := json.Unmarshal([]byte(rawOutput), &payload); err != nil {
 		return targetSec, false, errors.New("ffprobe вернул некорректные данные о пакетах")
@@ -77,7 +83,7 @@ func FindNearestKeyframe(rawOutput string, targetSec, endSec float64) (float64, 
 	best := -1.0
 	bestDist := math.MaxFloat64
 	for _, kf := range keyframes {
-		if kf >= endSec-0.05 {
+		if kf < minSec || kf > maxSec {
 			continue
 		}
 		dist := math.Abs(kf - targetSec)
@@ -177,14 +183,72 @@ func BuildLosslessTrimCommand(targetPath string, startSec, durationSec float64, 
 		"-hide_banner",
 		"-loglevel", "error",
 		"-y",
-		"-ss", fmt.Sprintf("%.6f", startSec),
+	}
+	if startSec > 0 {
+		cmd = append(cmd, "-ss", fmt.Sprintf("%.6f", startSec))
+	}
+	cmd = append(cmd,
 		"-i", targetPath,
 		"-t", fmt.Sprintf("%.6f", durationSec),
 		"-map", "0",
 		"-c", "copy",
 		"-avoid_negative_ts", "make_zero",
+	)
+	ext := strings.ToLower(filepath.Ext(targetPath))
+	if ext == ".mp4" || ext == ".mov" || ext == ".m4v" {
+		cmd = append(cmd, "-movflags", "+faststart")
+	}
+	cmd = append(cmd, outPath)
+	return cmd
+}
+
+func BuildLosslessTrimToEndCommand(targetPath string, startSec float64, outPath string) []string {
+	cmd := []string{
+		paths.FfmpegPath(),
+		"-hide_banner",
+		"-loglevel", "error",
+		"-y",
+		"-ss", fmt.Sprintf("%.6f", startSec),
+		"-i", targetPath,
+		"-map", "0",
+		"-c", "copy",
+		"-avoid_negative_ts", "make_zero",
 	}
 	ext := strings.ToLower(filepath.Ext(targetPath))
+	if ext == ".mp4" || ext == ".mov" || ext == ".m4v" {
+		cmd = append(cmd, "-movflags", "+faststart")
+	}
+	cmd = append(cmd, outPath)
+	return cmd
+}
+
+// FormatConcatFileList formats ffmpeg concat demuxer entries using basenames
+// (list file must reside in the same directory as part files).
+func FormatConcatFileList(partPaths []string) string {
+	var b strings.Builder
+	for _, p := range partPaths {
+		name := filepath.Base(p)
+		escaped := strings.ReplaceAll(name, `'`, `'\''`)
+		b.WriteString("file '")
+		b.WriteString(escaped)
+		b.WriteString("'\n")
+	}
+	return b.String()
+}
+
+func BuildLosslessConcatCommand(listPath, targetExt, outPath string) []string {
+	cmd := []string{
+		paths.FfmpegPath(),
+		"-hide_banner",
+		"-loglevel", "error",
+		"-y",
+		"-f", "concat",
+		"-safe", "0",
+		"-i", listPath,
+		"-map", "0",
+		"-c", "copy",
+	}
+	ext := strings.ToLower(targetExt)
 	if ext == ".mp4" || ext == ".mov" || ext == ".m4v" {
 		cmd = append(cmd, "-movflags", "+faststart")
 	}

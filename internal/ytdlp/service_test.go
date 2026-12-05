@@ -154,6 +154,18 @@ func TestKeyframeAndRecovery(t *testing.T) {
 	if f403.Code != "cdn_expired" || f403.Action != "refresh_once" {
 		t.Errorf("unexpected 403 classification: %+v", f403)
 	}
+
+	// ExplicitFormat must accept Unicode format IDs (e.g. VK Video Russian track names) and reject selectors
+	for _, valid := range []string{"137+140", "dash_sep-6+hls_fmp4-12_2-Оригинал__18__", "hls_fmp4-12_2-Русский.1"} {
+		if !ExplicitFormat(valid) {
+			t.Errorf("ExplicitFormat(%q) = false, want true", valid)
+		}
+	}
+	for _, invalid := range []string{"bestvideo+bestaudio", "bestvideo+bestaudio/best", "mp4", "best", "137[height<=1080]"} {
+		if ExplicitFormat(invalid) {
+			t.Errorf("ExplicitFormat(%q) = true, want false", invalid)
+		}
+	}
 }
 
 func TestSanitizeFilename(t *testing.T) {
