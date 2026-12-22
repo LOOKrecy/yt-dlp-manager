@@ -10,6 +10,7 @@ const (
 type AppConfig struct {
 	SchemaVersion      int    `json:"schema_version"`
 	Language           string `json:"language"`
+	Theme              string `json:"theme,omitempty"`
 	LastURL            string `json:"last_url"`
 	DownloadDir        string `json:"download_dir"`
 	FilenameTemplate   string `json:"filename_template"`
@@ -50,6 +51,7 @@ func DefaultConfig() AppConfig {
 	return AppConfig{
 		SchemaVersion:      2,
 		Language:           "ru",
+		Theme:              "light",
 		DownloadDir:        "Downloads",
 		SectionKeyframeFix: true,
 		SectionStart:       "00:00:00",
@@ -83,6 +85,10 @@ func (c *AppConfig) Normalize() {
 	c.Language = strings.TrimSpace(strings.ToLower(c.Language))
 	if c.Language == "" {
 		c.Language = "ru"
+	}
+	c.Theme = strings.TrimSpace(strings.ToLower(c.Theme))
+	if c.Theme != "dark" {
+		c.Theme = "light"
 	}
 	if c.DownloadDir == "" {
 		c.DownloadDir = "Downloads"
@@ -371,6 +377,11 @@ type AppUpdateResponse struct {
 	ReleaseURL      string `json:"release_url"`
 	RepositoryURL   string `json:"repository_url"`
 	PublishedAt     string `json:"published_at"`
+	AssetName       string `json:"asset_name,omitempty"`
+	AssetURL        string `json:"asset_url,omitempty"`
+	AssetSize       int64  `json:"asset_size,omitempty"`
+	ChecksumURL     string `json:"checksum_url,omitempty"`
+	CanSelfUpdate   bool   `json:"can_self_update"`
 	Error           string `json:"error"`
 }
 

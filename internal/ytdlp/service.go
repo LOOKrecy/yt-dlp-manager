@@ -460,7 +460,7 @@ func BuildOutputProbeCommand(req models.DownloadRequest) ([]string, error) {
 		ImpersonateTarget:  req.ImpersonateTarget,
 		DenoEnabled:        req.DenoEnabled,
 	}
-	args := []string{paths.YtDlpPath(), "--skip-download", "--print", "filename"}
+	args := []string{paths.YtDlpPath(), "--skip-download", "--print", "%(filename)j"}
 	args = appendAccessArgs(args, ac)
 	args = appendDownloadModeArgs(args, req)
 	args = appendSectionArgs(args, req)
@@ -537,7 +537,7 @@ func BuildDownloadCommand(req models.DownloadRequest, attempt int, outputTemplat
 
 	args = append(args, "-o", outputTemplate)
 	args = append(args, "--progress-template", "download:__YTM_PROGRESS__%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s")
-	args = append(args, "--print", "after_move:__YTM_RESULT__%(filepath)s")
+	args = append(args, "--print", "after_move:__YTM_RESULT__%(filepath)j")
 	args = append(args, extra...)
 	if resolvedFormat != "" && !(req.DownloadMode == "manual" && resolvedFormat == strings.TrimSpace(req.SelectedFormat)) {
 		args = append(args, "-f", resolvedFormat)
@@ -565,6 +565,26 @@ func SuggestNonConflictingFilename(targetPath string) (string, error) {
 func TemplateNameFromPath(targetPath string) string {
 	ext := filepath.Ext(targetPath)
 	return strings.TrimSuffix(filepath.Base(targetPath), ext)
+}
+
+// DecodePrintedPath decodes a yt-dlp --print path value produced by %(filepath)j
+// or %(filename)j (JSON string with \uXXXX escapes), falling back to a plain string.
+func DecodePrintedPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "NA" || trimmed == "null" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, `"`) {
+		var decoded string
+		if err := json.Unmarshal([]byte(trimmed), &decoded); err == nil {
+			decoded = strings.TrimSpace(decoded)
+			if decoded == "NA" {
+				return ""
+			}
+			return decoded
+		}
+	}
+	return trimmed
 }
 
 func positiveNumber(val any) *float64 {

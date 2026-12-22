@@ -593,7 +593,7 @@ func existingOutput(template string, req models.DownloadRequest) string {
 	if err != nil {
 		return ""
 	}
-	prefix := strings.ToLower(strings.TrimSuffix(filepath.Base(template), "%(ext)s"))
+	prefix := strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(filepath.Base(template), "%(ext)s"), "%%", "%"))
 	allowedExts := map[string]bool{}
 	if req.DownloadMode == "audio" {
 		allowedExts[strings.ToLower(req.AudioFormat)] = true
@@ -632,7 +632,7 @@ func (pm *ProcessManager) hasPartialArtifactsLocked(key, candidateTemplate strin
 	if err != nil {
 		return false
 	}
-	prefix := strings.ToLower(strings.TrimSuffix(filepath.Base(template), "%(ext)s"))
+	prefix := strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(filepath.Base(template), "%(ext)s"), "%%", "%"))
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -886,6 +886,7 @@ func (pm *ProcessManager) workerBody(job *DownloadJob) {
 			return
 		}
 
+		attemptStartedAt := time.Now()
 		code, output := pm.runAttempt(job, args, currentID)
 		if job.isCancelled() {
 			pm.finish(job, "stopped", "Остановлено пользователем", "")
@@ -918,6 +919,15 @@ func (pm *ProcessManager) workerBody(job *DownloadJob) {
 
 		if code == 0 {
 			stat, statErr := os.Stat(output)
+			if output == "" || statErr != nil || stat.Size() <= 0 {
+				if fallback := existingOutput(outTemplate, req); fallback != "" {
+					if fbStat, fbErr := os.Stat(fallback); fbErr == nil && fbStat.Size() > 0 && !fbStat.ModTime().Before(attemptStartedAt.Add(-2*time.Second)) {
+						output = fallback
+						stat = fbStat
+						statErr = nil
+					}
+				}
+			}
 			if output == "" || statErr != nil || stat.Size() <= 0 {
 				f := ytdlp.Failure{
 					Code:    "missing_output",
@@ -1126,7 +1136,7 @@ func (pm *ProcessManager) runAttempt(job *DownloadJob, args []string, attemptID 
 				job.eta = nil
 				pm.mu.Unlock()
 				pm.publishJob(job, "Завершение обработки")
-				resultPath = strings.TrimSpace(strings.TrimPrefix(text, "__YTM_RESULT__"))
+				resultPath = ytdlp.DecodePrintedPath(strings.TrimPrefix(text, "__YTM_RESULT__"))
 			} else if strings.HasPrefix(text, "[Merger]") || strings.HasPrefix(text, "[ExtractAudio]") || strings.HasPrefix(text, "[VideoConvertor]") || strings.HasPrefix(text, "[Fixup") {
 				pm.mu.Lock()
 				needPost := job.stage != "postprocessing"

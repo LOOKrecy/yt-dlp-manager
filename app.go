@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -28,6 +29,7 @@ import (
 	"yt-dlp-manager/internal/paths"
 	"yt-dlp-manager/internal/procutil"
 	"yt-dlp-manager/internal/store"
+	"yt-dlp-manager/internal/updater"
 	"yt-dlp-manager/internal/ytdlp"
 )
 
@@ -39,8 +41,9 @@ const (
 var versionDigitsRe = regexp.MustCompile(`\d+`)
 
 type App struct {
-	ctx     context.Context
-	manager *manager.ProcessManager
+	ctx      context.Context
+	manager  *manager.ProcessManager
+	updating atomic.Bool
 }
 
 func NewApp() *App {
@@ -56,6 +59,7 @@ func (a *App) startup(ctx context.Context) {
 	_ = paths.EnvironmentStatus(false)
 
 	a.fitWindowToScreen(ctx)
+	a.SetWindowTheme(cfg.Theme)
 
 	a.manager.SetEventSink(func(eventType string, payload map[string]any) {
 		if a.ctx != nil {
@@ -117,6 +121,19 @@ func (a *App) shutdown(ctx context.Context) {
 func (a *App) emitEvent(eventType string, payload map[string]any) {
 	if a.ctx != nil {
 		wailsRuntime.EventsEmit(a.ctx, eventType, payload)
+	}
+}
+
+func (a *App) SetWindowTheme(theme string) {
+	if a.ctx == nil {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(theme), "dark") {
+		wailsRuntime.WindowSetDarkTheme(a.ctx)
+		wailsRuntime.WindowSetBackgroundColour(a.ctx, 15, 23, 42, 255)
+	} else {
+		wailsRuntime.WindowSetLightTheme(a.ctx)
+		wailsRuntime.WindowSetBackgroundColour(a.ctx, 241, 245, 249, 255)
 	}
 }
 
@@ -207,6 +224,11 @@ func (a *App) CheckAppUpdate() models.AppUpdateResponse {
 		Name        string `json:"name"`
 		HTMLURL     string `json:"html_url"`
 		PublishedAt string `json:"published_at"`
+		Assets      []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+			Size               int64  `json:"size"`
+		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(httpResp.Body, 1<<20)).Decode(&release); err != nil {
 		resp.Error = err.Error()
@@ -227,7 +249,80 @@ func (a *App) CheckAppUpdate() models.AppUpdateResponse {
 	}
 	resp.PublishedAt = release.PublishedAt
 	resp.UpdateAvailable = isNewerVersion(latest, current)
+
+	for _, asset := range release.Assets {
+		lowerName := strings.ToLower(strings.TrimSpace(asset.Name))
+		switch lowerName {
+		case "yt-dlp-manager.exe":
+			if updater.IsAllowedDownloadURL(asset.BrowserDownloadURL) {
+				resp.AssetName = asset.Name
+				resp.AssetURL = asset.BrowserDownloadURL
+				resp.AssetSize = asset.Size
+			}
+		case "sha256sums.txt":
+			if updater.IsAllowedDownloadURL(asset.BrowserDownloadURL) {
+				resp.ChecksumURL = asset.BrowserDownloadURL
+			}
+		}
+	}
+	resp.CanSelfUpdate = resp.UpdateAvailable && resp.AssetURL != "" && resp.ChecksumURL != ""
 	return resp
+}
+
+func (a *App) StartAppUpdate() error {
+	if !a.updating.CompareAndSwap(false, true) {
+		return errors.New("Обновление уже выполняется")
+	}
+
+	release := a.CheckAppUpdate()
+	if release.Error != "" {
+		a.updating.Store(false)
+		return fmt.Errorf("Не удалось проверить релиз на GitHub: %s", release.Error)
+	}
+	if !release.UpdateAvailable {
+		a.updating.Store(false)
+		return errors.New("У вас уже установлена актуальная версия")
+	}
+	if !release.CanSelfUpdate {
+		a.updating.Store(false)
+		return errors.New("В релизе отсутствуют yt-dlp-manager.exe или SHA256SUMS.txt для безопасного автообновления")
+	}
+
+	err := updater.ApplyUpdate(context.Background(), updater.ApplyOptions{
+		AssetName:   release.AssetName,
+		AssetURL:    release.AssetURL,
+		AssetSize:   release.AssetSize,
+		ChecksumURL: release.ChecksumURL,
+		UserAgent:   "yt-dlp-manager/" + release.CurrentVersion,
+		OnProgress: func(ev updater.ProgressEvent) {
+			a.emitEvent("app_update", map[string]any{
+				"stage":      ev.Stage,
+				"downloaded": ev.Downloaded,
+				"total":      ev.Total,
+				"percent":    ev.Percent,
+				"message":    ev.Message,
+			})
+		},
+	})
+	if err != nil {
+		a.updating.Store(false)
+		a.emitEvent("app_update", map[string]any{
+			"stage":   "error",
+			"message": err.Error(),
+		})
+		return err
+	}
+
+	// New verified binary has already been swapped in and launched.
+	// Gracefully shut down current instance after UI receives the restarting event.
+	go func() {
+		time.Sleep(250 * time.Millisecond)
+		a.manager.Shutdown()
+		if a.ctx != nil {
+			wailsRuntime.Quit(a.ctx)
+		}
+	}()
+	return nil
 }
 
 func (a *App) GetConfig() models.ConfigResponse {
@@ -550,7 +645,7 @@ func (a *App) probeOutputPath(req models.DownloadRequest) (string, string, strin
 		return "", rawOutput, quoted
 	}
 	for _, line := range strings.Split(stdout, "\n") {
-		text := strings.TrimSpace(line)
+		text := ytdlp.DecodePrintedPath(line)
 		if text != "" {
 			return text, rawOutput, quoted
 		}
@@ -564,7 +659,7 @@ func findExistingByTemplate(template string, req models.DownloadRequest) string 
 	if err != nil {
 		return ""
 	}
-	prefix := strings.ToLower(strings.TrimSuffix(filepath.Base(template), "%(ext)s"))
+	prefix := strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(filepath.Base(template), "%(ext)s"), "%%", "%"))
 	allowedExts := map[string]bool{}
 	if req.DownloadMode == "audio" {
 		allowedExts[strings.ToLower(req.AudioFormat)] = true
@@ -927,9 +1022,8 @@ func (a *App) TrimVideo(req models.TrimVideoRequest) (models.TrimVideoResponse, 
 
 	dir := filepath.Dir(resolved)
 	ext := filepath.Ext(resolved)
-	stem := strings.TrimSuffix(filepath.Base(resolved), ext)
 	nonce := time.Now().UnixNano()
-	tmpPath := filepath.Join(dir, fmt.Sprintf("%s.trim-%d%s", stem, nonce, ext))
+	tmpPath := filepath.Join(dir, fmt.Sprintf(".ytm-trim-%d%s", nonce, ext))
 	defer func() { _ = os.Remove(tmpPath) }()
 
 	trimCtx, trimCancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -1014,9 +1108,9 @@ func (a *App) TrimVideo(req models.TrimVideoRequest) (models.TrimVideoResponse, 
 		default:
 			// Delete from middle -> split into [0, effectiveStart) and [effectiveEnd, totalDur], then concat
 			operation = "cut_middle"
-			tmpPart1 := filepath.Join(dir, fmt.Sprintf("%s.part1-%d%s", stem, nonce, ext))
-			tmpPart2 := filepath.Join(dir, fmt.Sprintf("%s.part2-%d%s", stem, nonce, ext))
-			tmpList := filepath.Join(dir, fmt.Sprintf("%s.concat-%d.txt", stem, nonce))
+			tmpPart1 := filepath.Join(dir, fmt.Sprintf(".ytm-part1-%d%s", nonce, ext))
+			tmpPart2 := filepath.Join(dir, fmt.Sprintf(".ytm-part2-%d%s", nonce, ext))
+			tmpList := filepath.Join(dir, fmt.Sprintf(".ytm-concat-%d.txt", nonce))
 			defer func() {
 				_ = os.Remove(tmpPart1)
 				_ = os.Remove(tmpPart2)

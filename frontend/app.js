@@ -49,7 +49,10 @@ const state = {
   trimStart: 0,
   trimEnd: 0,
   trimBusy: false,
-  latestReleaseUrl: ''
+  latestReleaseUrl: '',
+  theme: 'light',
+  updateInfo: null,
+  updateInProgress: false
 };
 
 const fields = [
@@ -486,6 +489,7 @@ function collectConfig() {
   return {
     schema_version: 2,
     language: I18n.getLanguage(),
+    theme: state.theme,
     last_url: $('url').value.trim(),
     download_dir: $('download_dir').value.trim() || 'Downloads',
     filename_template: $('filename_template').value.trim(),
@@ -625,6 +629,7 @@ async function loadConfig() {
   };
   state.sectionTimeUnit = c.section_time_unit || 'minutes';
   state.sectionShowMillis = Boolean(c.section_show_millis);
+  applyTheme(c.theme || localStorage.getItem('ytm_theme') || 'light', false);
   applyTimeUnitUI();
   writeGroupTime('section_start', c.section_start || '00:00:00');
   writeGroupTime('section_end', c.section_end || '00:00:00');
@@ -691,6 +696,8 @@ function jumpToHelpSection(sectionId) {
 function onLanguageChanged() {
   populateLanguageSelects();
   renderHelpTab();
+  updateThemeButtonUI();
+  updateHeaderUpdateBanner();
   estimate();
   renderJobs({ jobs: state.jobs, running_count: countActiveJobs(state.jobs) });
   renderAvailableResults();
@@ -707,45 +714,229 @@ async function changeLanguage(code) {
   scheduleAutoSave();
 }
 
-/* ==================== GitHub Releases Update Check (Help Tab) ==================== */
+/* ==================== Theme Switcher (Light / Dark) ==================== */
 
-async function checkAppUpdates() {
+function updateThemeButtonUI() {
+  const isDark = state.theme === 'dark';
+  const icon = $('themeToggleIcon');
+  const btn = $('themeToggleBtn');
+  if (icon) icon.textContent = isDark ? '☀️' : '🌙';
+  if (btn) {
+    const label = isDark ? t('app.theme_switch_to_light') : t('app.theme_switch_to_dark');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+}
+
+function applyTheme(theme, persist = false) {
+  const normalized = theme === 'dark' ? 'dark' : 'light';
+  state.theme = normalized;
+  if (normalized === 'dark') {
+    document.documentElement.dataset.theme = 'dark';
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  try {
+    localStorage.setItem('ytm_theme', normalized);
+  } catch {}
+  updateThemeButtonUI();
+  invoke('SetWindowTheme', normalized).catch(() => {});
+  if (persist) {
+    scheduleAutoSave();
+  }
+}
+
+function toggleTheme() {
+  applyTheme(state.theme === 'dark' ? 'light' : 'dark', true);
+}
+
+/* ==================== GitHub Releases Update Check & Safe Self-Update ==================== */
+
+function updateHeaderUpdateBanner() {
+  const btn = $('headerUpdateBtn');
+  const txt = $('headerUpdateText');
+  if (!btn || !txt) return;
+  const info = state.updateInfo;
+  if (info && info.update_available && info.latest_version) {
+    txt.textContent = t('update.header_badge', { version: info.latest_version });
+    btn.title = t('update.header_hint');
+    btn.classList.remove('hidden');
+  } else {
+    btn.classList.add('hidden');
+  }
+}
+
+function renderUpdateStatusBox(res) {
+  const box = $('appUpdateStatus');
+  const spin = $('appUpdateSpinner');
+  const txt = $('appUpdateText');
+  const openBtn = $('appUpdateOpenBtn');
+  const installBtn = $('appUpdateInstallBtn');
+  if (!box) return;
+
+  spin.classList.add('hidden');
+  openBtn.classList.add('hidden');
+  installBtn.classList.add('hidden');
+
+  if (res.error) {
+    box.className = 'tool-status-bar error';
+    txt.textContent = t('help.update_error', { error: res.error });
+  } else if (res.no_releases) {
+    box.className = 'tool-status-bar idle';
+    txt.textContent = t('help.update_no_releases');
+  } else if (res.update_available) {
+    box.className = 'tool-status-bar ok';
+    txt.textContent = t('help.update_available', { latest: res.latest_version, current: res.current_version });
+    state.latestReleaseUrl = res.release_url || res.repository_url;
+    if (res.can_self_update) {
+      installBtn.classList.remove('hidden');
+    }
+    openBtn.classList.remove('hidden');
+  } else {
+    box.className = 'tool-status-bar ok';
+    txt.textContent = t('help.update_latest', { current: res.current_version });
+  }
+}
+
+async function checkAppUpdates(silent = false) {
   const btn = $('checkAppUpdateBtn');
   const box = $('appUpdateStatus');
   const spin = $('appUpdateSpinner');
   const txt = $('appUpdateText');
   const openBtn = $('appUpdateOpenBtn');
+  const installBtn = $('appUpdateInstallBtn');
 
-  btn.disabled = true;
-  box.className = 'tool-status-bar running';
-  spin.classList.remove('hidden');
-  openBtn.classList.add('hidden');
-  txt.textContent = t('help.update_checking');
+  if (!silent) {
+    btn.disabled = true;
+    box.className = 'tool-status-bar running';
+    spin.classList.remove('hidden');
+    openBtn.classList.add('hidden');
+    installBtn.classList.add('hidden');
+    txt.textContent = t('help.update_checking');
+  }
 
   try {
     const res = await invoke('CheckAppUpdate');
-    spin.classList.add('hidden');
-    if (res.error) {
-      box.className = 'tool-status-bar error';
-      txt.textContent = t('help.update_error', { error: res.error });
-    } else if (res.no_releases) {
-      box.className = 'tool-status-bar idle';
-      txt.textContent = t('help.update_no_releases');
-    } else if (res.update_available) {
-      box.className = 'tool-status-bar ok';
-      txt.textContent = t('help.update_available', { latest: res.latest_version, current: res.current_version });
+    state.updateInfo = res;
+    if (res.release_url || res.repository_url) {
       state.latestReleaseUrl = res.release_url || res.repository_url;
-      openBtn.classList.remove('hidden');
-    } else {
-      box.className = 'tool-status-bar ok';
-      txt.textContent = t('help.update_latest', { current: res.current_version });
+    }
+    updateHeaderUpdateBanner();
+    if (!silent || res.update_available) {
+      renderUpdateStatusBox(res);
     }
   } catch (err) {
-    spin.classList.add('hidden');
-    box.className = 'tool-status-bar error';
-    txt.textContent = t('help.update_error', { error: err.message });
+    if (!silent) {
+      spin.classList.add('hidden');
+      box.className = 'tool-status-bar error';
+      txt.textContent = t('help.update_error', { error: err.message });
+    }
   } finally {
-    btn.disabled = false;
+    if (!silent) btn.disabled = false;
+  }
+}
+
+function setAppUpdateModalState(stage, payload = {}) {
+  const fill = $('appUpdateProgressFill');
+  const bar = $('appUpdateStageBar');
+  const spin = $('appUpdateModalSpinner');
+  const txt = $('appUpdateStageText');
+  const closeBtn = $('appUpdateModalCloseBtn');
+  const xBtn = $('closeAppUpdateModal');
+  const openBtn = $('appUpdateModalOpenBtn');
+
+  openBtn.classList.add('hidden');
+
+  if (stage === 'checksum') {
+    bar.className = 'tool-status-bar running';
+    spin.classList.remove('hidden');
+    fill.className = 'job-progress-fill indeterminate';
+    txt.textContent = t('update.stage_checksum');
+  } else if (stage === 'downloading') {
+    bar.className = 'tool-status-bar running';
+    spin.classList.remove('hidden');
+    const dl = Number(payload.downloaded) || 0;
+    const tot = Number(payload.total) || 0;
+    const pct = Number(payload.percent) || 0;
+    let detail = '';
+    if (tot > 0) {
+      fill.className = 'job-progress-fill';
+      fill.style.width = `${Math.max(2, Math.min(100, pct))}%`;
+      detail = `${pct.toFixed(0)}% (${bytes(dl)} / ${bytes(tot)})`;
+    } else if (dl > 0) {
+      fill.className = 'job-progress-fill indeterminate';
+      detail = bytes(dl);
+    } else {
+      fill.className = 'job-progress-fill indeterminate';
+    }
+    txt.textContent = t('update.stage_downloading', { detail }).trim();
+  } else if (stage === 'verifying') {
+    bar.className = 'tool-status-bar running';
+    spin.classList.remove('hidden');
+    fill.className = 'job-progress-fill';
+    fill.style.width = '100%';
+    txt.textContent = t('update.stage_verifying');
+  } else if (stage === 'installing') {
+    bar.className = 'tool-status-bar running';
+    spin.classList.remove('hidden');
+    fill.className = 'job-progress-fill';
+    fill.style.width = '100%';
+    txt.textContent = t('update.stage_installing');
+  } else if (stage === 'restarting') {
+    bar.className = 'tool-status-bar ok';
+    spin.classList.remove('hidden');
+    fill.className = 'job-progress-fill is-success';
+    fill.style.width = '100%';
+    txt.textContent = t('update.stage_restarting');
+  } else if (stage === 'error') {
+    bar.className = 'tool-status-bar error';
+    spin.classList.add('hidden');
+    fill.className = 'job-progress-fill is-error';
+    fill.style.width = '100%';
+    txt.textContent = t('update.failed', { error: payload.message || '' });
+    if (state.latestReleaseUrl) openBtn.classList.remove('hidden');
+  }
+
+  const locked = state.updateInProgress && stage !== 'error';
+  closeBtn.disabled = locked;
+  xBtn.disabled = locked;
+}
+
+async function startAppSelfUpdate() {
+  if (state.updateInProgress) return;
+  const info = state.updateInfo;
+  if (!info || !info.update_available) return;
+
+  if (!info.can_self_update) {
+    if (state.latestReleaseUrl) {
+      invoke('OpenExternalURL', state.latestReleaseUrl).catch(() => {});
+    }
+    return;
+  }
+
+  const activeCount = countActiveJobs(state.jobs);
+  if (activeCount > 0) {
+    const ok = await askConfirm(
+      t('update.confirm_active_title'),
+      t('update.confirm_active_body', { count: activeCount })
+    );
+    if (!ok) return;
+  }
+
+  state.updateInProgress = true;
+  $('appUpdateModalVersion').textContent = t('update.version_line', {
+    current: info.current_version,
+    latest: info.latest_version
+  });
+  setAppUpdateModalState('checksum');
+  openModal('appUpdateModal');
+
+  try {
+    await invoke('StartAppUpdate');
+    setAppUpdateModalState('restarting');
+  } catch (err) {
+    state.updateInProgress = false;
+    setAppUpdateModalState('error', { message: err.message });
   }
 }
 
@@ -1984,6 +2175,8 @@ function setup() {
 
   document.querySelectorAll('.tab').forEach(x => x.onclick = () => switchTab(x.dataset.tab));
   $('activeJobsWidget').onclick = () => switchTab('logs');
+  $('themeToggleBtn').onclick = () => toggleTheme();
+  $('headerUpdateBtn').onclick = () => startAppSelfUpdate();
 
   ['headerLangSelect', 'settingsLangSelect'].forEach(id => {
     $(id).addEventListener('change', e => changeLanguage(e.target.value));
@@ -2033,10 +2226,16 @@ function setup() {
     const btn = e.target.closest('[data-jump-help]');
     if (btn) jumpToHelpSection(btn.dataset.jumpHelp);
   };
-  $('checkAppUpdateBtn').onclick = () => checkAppUpdates();
+  $('checkAppUpdateBtn').onclick = () => checkAppUpdates(false);
+  $('appUpdateInstallBtn').onclick = () => startAppSelfUpdate();
   $('appUpdateOpenBtn').onclick = () => {
     if (state.latestReleaseUrl) invoke('OpenExternalURL', state.latestReleaseUrl).catch(() => {});
   };
+  $('appUpdateModalOpenBtn').onclick = () => {
+    if (state.latestReleaseUrl) invoke('OpenExternalURL', state.latestReleaseUrl).catch(() => {});
+  };
+  $('closeAppUpdateModal').onclick = () => { if (!state.updateInProgress) closeModal('appUpdateModal'); };
+  $('appUpdateModalCloseBtn').onclick = () => { if (!state.updateInProgress) closeModal('appUpdateModal'); };
 
   document.addEventListener('click', e => {
     const link = e.target.closest('a[href^="http"]');
@@ -2418,6 +2617,14 @@ function subscribeEvents() {
       out.scrollTop = out.scrollHeight;
     }
   });
+
+  window.runtime.EventsOn('app_update', payload => {
+    if (!payload || !payload.stage) return;
+    if (payload.stage === 'error') {
+      state.updateInProgress = false;
+    }
+    setAppUpdateModalState(payload.stage, payload);
+  });
 }
 
 (async () => {
@@ -2442,4 +2649,5 @@ function subscribeEvents() {
     loadAvailableResults()
   ]);
   await checkStartupTools();
+  setTimeout(() => { checkAppUpdates(true).catch(() => {}); }, 1500);
 })().catch(e => showMessage(e.message, 'error'));

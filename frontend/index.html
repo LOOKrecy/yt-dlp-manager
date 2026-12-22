@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Local yt-dlp Manager</title>
   <link rel="icon" href="/favicon.ico">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('ytm_theme');
+        if (t === 'dark') document.documentElement.dataset.theme = 'dark';
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -27,6 +35,13 @@
       </div>
     </div>
     <div class="header-right">
+      <button id="headerUpdateBtn" type="button" class="update-pill hidden" data-i18n-title="update.header_hint">
+        <span class="update-pill-dot" aria-hidden="true"></span>
+        <span id="headerUpdateText"></span>
+      </button>
+      <button id="themeToggleBtn" type="button" class="theme-toggle-btn" data-i18n-aria="app.theme_toggle_aria" data-i18n-title="app.theme_toggle_aria">
+        <span id="themeToggleIcon" aria-hidden="true">🌙</span>
+      </button>
       <select id="headerLangSelect" class="lang-select" data-i18n-aria="app.language_aria"></select>
       <button id="activeJobsWidget" type="button" class="active-jobs-widget" data-i18n-title="app.active_jobs_hint">
         <div class="aj-top">
@@ -459,7 +474,8 @@
             <div id="appUpdateStatus" class="tool-status-bar idle hidden">
               <span id="appUpdateSpinner" class="mini-spinner hidden" aria-hidden="true"></span>
               <span id="appUpdateText"></span>
-              <button id="appUpdateOpenBtn" type="button" class="primary small-btn hidden" data-i18n="help.update_download_btn">Открыть страницу релиза</button>
+              <button id="appUpdateInstallBtn" type="button" class="primary small-btn hidden" data-i18n="update.install_btn">Обновить и перезапустить</button>
+              <button id="appUpdateOpenBtn" type="button" class="small-btn hidden" data-i18n="help.update_download_btn">Открыть страницу релиза</button>
             </div>
           </div>
 
@@ -665,6 +681,31 @@
         <button id="conflictRenameBtn" class="primary" data-i18n="modals.conflict_rename">Переименовать новый файл</button>
         <button id="conflictOverwriteBtn" class="danger" data-i18n="modals.conflict_overwrite">Перезаписать старый</button>
         <button id="conflictCancelBtn" data-i18n="modals.conflict_cancel">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP SELF-UPDATE MODAL -->
+  <div id="appUpdateModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="appUpdateModalTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="appUpdateModalTitle" data-i18n="update.modal_title">Обновление приложения</h2>
+        <button id="closeAppUpdateModal" type="button" class="icon-btn" data-i18n-aria="app.close">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="appUpdateModalVersion" class="modal-lead"></p>
+        <div class="job-progress-wrap" style="height: 10px; margin: .6rem 0;">
+          <div id="appUpdateProgressFill" class="job-progress-fill indeterminate" style="width: 0%;"></div>
+        </div>
+        <div id="appUpdateStageBar" class="tool-status-bar running">
+          <span id="appUpdateModalSpinner" class="mini-spinner" aria-hidden="true"></span>
+          <span id="appUpdateStageText"></span>
+        </div>
+      </div>
+      <div class="modal-footer actions">
+        <button id="appUpdateModalOpenBtn" type="button" class="hidden" data-i18n="help.update_download_btn">Открыть страницу релиза</button>
+        <button id="appUpdateModalCloseBtn" type="button" data-i18n="app.close">Закрыть</button>
       </div>
     </div>
   </div>

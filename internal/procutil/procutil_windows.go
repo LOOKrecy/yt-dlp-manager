@@ -5,8 +5,10 @@ package procutil
 import (
 	"bytes"
 	"context"
+	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -17,8 +19,25 @@ import (
 
 const createNewProcessGroup = 0x00000200
 
+// utf8ProcessEnv returns the current environment with PYTHONUTF8=1 and
+// PYTHONIOENCODING=utf-8 enforced so PyInstaller-bundled yt-dlp.exe always
+// emits valid UTF-8 on piped stdout/stderr regardless of Windows codepage.
+func utf8ProcessEnv() []string {
+	base := os.Environ()
+	env := make([]string, 0, len(base)+2)
+	for _, kv := range base {
+		upper := strings.ToUpper(kv)
+		if strings.HasPrefix(upper, "PYTHONUTF8=") || strings.HasPrefix(upper, "PYTHONIOENCODING=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
+}
+
 func Command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
+	cmd.Env = utf8ProcessEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: createNewProcessGroup,
@@ -28,6 +47,7 @@ func Command(name string, args ...string) *exec.Cmd {
 
 func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = utf8ProcessEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: createNewProcessGroup,

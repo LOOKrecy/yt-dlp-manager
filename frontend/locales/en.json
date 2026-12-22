@@ -8,6 +8,9 @@
     "title": "Local yt-dlp Manager",
     "subtitle": "Native desktop GUI for yt-dlp.exe",
     "language_aria": "Interface language",
+    "theme_toggle_aria": "Toggle theme (light / dark)",
+    "theme_switch_to_dark": "Switch to dark theme",
+    "theme_switch_to_light": "Switch to light theme",
     "active_jobs_none": "No active jobs",
     "active_jobs_count": "Active jobs: {count}",
     "active_jobs_overflow": "+{count}",
@@ -17,6 +20,21 @@
     "show_result": "Show result",
     "help_more": "More in Help →",
     "help_aria": "Show tooltip"
+  },
+  "update": {
+    "header_badge": "Update {version}",
+    "header_hint": "A new version is available. Click to download, verify SHA-256 checksum, and restart safely.",
+    "install_btn": "Update & Restart",
+    "modal_title": "Application Update",
+    "version_line": "Updating from v{current} to {latest}",
+    "confirm_active_title": "Active downloads in progress",
+    "confirm_active_body": "There are {count} active download(s). The app will restart to complete the update and unfinished downloads will be paused. Continue?",
+    "stage_checksum": "Downloading SHA256SUMS.txt…",
+    "stage_downloading": "Downloading update… {detail}",
+    "stage_verifying": "Verifying SHA-256 checksum and executable integrity…",
+    "stage_installing": "Swapping executable safely…",
+    "stage_restarting": "Verification passed. Restarting application…",
+    "failed": "Update failed (current version preserved): {error}"
   },
   "tabs": {
     "nav_aria": "Sections",

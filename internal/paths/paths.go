@@ -290,7 +290,8 @@ func BuildOutputTemplate(downloadDir, filenameTemplate string) (string, error) {
 		return "", err
 	}
 	if safeName != "" {
-		return filepath.Join(downloadDir, safeName+".%(ext)s"), nil
+		escaped := strings.ReplaceAll(safeName, "%", "%%")
+		return filepath.Join(downloadDir, escaped+".%(ext)s"), nil
 	}
 	return filepath.Join(downloadDir, "%(title)s.%(ext)s"), nil
 }

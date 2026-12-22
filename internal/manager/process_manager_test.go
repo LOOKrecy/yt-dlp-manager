@@ -2,6 +2,8 @@ package manager
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -131,5 +133,26 @@ func TestMultiStreamProgressAndLiveSpeedStall(t *testing.T) {
 	if job.reason != "" || job.returnCode != nil || job.progress != nil || job.speed != nil {
 		t.Fatalf("expected clean state after resetAttemptRuntimeLocked, got reason=%q rc=%v progress=%v speed=%v",
 			job.reason, job.returnCode, job.progress, job.speed)
+	}
+}
+
+func TestExistingOutputMatchesCyrillicAndPercent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Папка загрузок")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "Русское видео 100%.mp4")
+	if err := os.WriteFile(target, []byte("video-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpl, err := paths.BuildOutputTemplate(dir, "Русское видео 100%")
+	if err != nil {
+		t.Fatalf("BuildOutputTemplate error: %v", err)
+	}
+	req := models.DownloadRequest{AppConfig: models.DefaultConfig()}
+	got := existingOutput(tmpl, req)
+	if got != target {
+		t.Fatalf("existingOutput(%q) = %q, want %q", tmpl, got, target)
 	}
 }

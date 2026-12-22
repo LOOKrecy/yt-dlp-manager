@@ -181,3 +181,38 @@ func TestSanitizeFilename(t *testing.T) {
 		t.Errorf("expected _NUL, got %q (err=%v)", gotReserved, err)
 	}
 }
+
+func TestNonASCIIPathsAndFields(t *testing.T) {
+	rawJSON := `"D:\\\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0438\\\u041c\u043e\u0451 \u0432\u0438\u0434\u0435\u043e 100%.mp4"`
+	want := `D:\Загрузки\Моё видео 100%.mp4`
+	if got := DecodePrintedPath(rawJSON); got != want {
+		t.Fatalf("DecodePrintedPath(JSON) = %q, want %q", got, want)
+	}
+	if got := DecodePrintedPath(want); got != want {
+		t.Fatalf("DecodePrintedPath(plain) = %q, want %q", got, want)
+	}
+	if got := DecodePrintedPath("NA"); got != "" {
+		t.Fatalf("DecodePrintedPath(NA) = %q, want empty", got)
+	}
+	if got := DecodePrintedPath("null"); got != "" {
+		t.Fatalf("DecodePrintedPath(null) = %q, want empty", got)
+	}
+
+	tmpl, err := paths.BuildOutputTemplate(`D:\Видео`, `Русское имя 100%`)
+	if err != nil {
+		t.Fatalf("BuildOutputTemplate error: %v", err)
+	}
+	if !strings.HasSuffix(tmpl, `Русское имя 100%%.%(ext)s`) {
+		t.Fatalf("unexpected template: %q", tmpl)
+	}
+
+	extra, err := SplitExtraArgs(`--parse-metadata "title:%(title)s" --add-header "X-Test: Привет"`)
+	if err != nil || len(extra) != 4 || extra[3] != "X-Test: Привет" {
+		t.Fatalf("unexpected non-ASCII SplitExtraArgs: %#v err=%v", extra, err)
+	}
+
+	proxyURL, err := BuildProxyURL("socks5://127.0.0.1:1080", true, "пользователь", "пароль")
+	if err != nil || !strings.Contains(proxyURL, "@127.0.0.1:1080") {
+		t.Fatalf("unexpected non-ASCII BuildProxyURL: %q err=%v", proxyURL, err)
+	}
+}

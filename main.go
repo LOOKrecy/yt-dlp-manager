@@ -22,6 +22,7 @@ import (
 
 	"yt-dlp-manager/internal/paths"
 	"yt-dlp-manager/internal/procutil"
+	"yt-dlp-manager/internal/updater"
 )
 
 //go:embed all:frontend
@@ -306,6 +307,14 @@ func newMediaHandler() http.Handler {
 }
 
 func main() {
+	for _, arg := range os.Args[1:] {
+		if arg == "--self-check" {
+			fmt.Printf("OK %s\n", strings.TrimSpace(embeddedVersion))
+			os.Exit(0)
+		}
+	}
+	go updater.CleanupOldBinary("")
+
 	frontendFS, err := fs.Sub(embeddedAssets, "frontend")
 	if err != nil {
 		log.Fatal(err)

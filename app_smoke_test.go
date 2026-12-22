@@ -147,6 +147,35 @@ func TestAppEnvironmentDataCompatibilityAndMediaHandler(t *testing.T) {
 	if thumbRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing thumb target, got %d", thumbRec.Code)
 	}
+
+	// Verify media handler serves Cyrillic directory and filename cleanly
+	cyrDir := filepath.Join(t.TempDir(), "Загрузки видео")
+	if err := os.MkdirAll(cyrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cyrFile := filepath.Join(cyrDir, "Тестовый ролик 100%.mp4")
+	if err := os.WriteFile(cyrFile, []byte("hello-cyrillic-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cyrReq := httptest.NewRequest(http.MethodGet, "/api/media?path="+url.QueryEscape(cyrFile), nil)
+	cyrRec := httptest.NewRecorder()
+	handler.ServeHTTP(cyrRec, cyrReq)
+	if cyrRec.Code != http.StatusOK || cyrRec.Body.String() != "hello-cyrillic-media" {
+		t.Fatalf("expected 200 for Cyrillic media file, got %d body=%q", cyrRec.Code, cyrRec.Body.String())
+	}
+
+	// Verify theme normalization
+	cfgTheme := models.DefaultConfig()
+	cfgTheme.Theme = "DARK"
+	cfgTheme.Normalize()
+	if cfgTheme.Theme != "dark" {
+		t.Fatalf("expected normalized dark theme, got %q", cfgTheme.Theme)
+	}
+	cfgTheme.Theme = "invalid"
+	cfgTheme.Normalize()
+	if cfgTheme.Theme != "light" {
+		t.Fatalf("expected fallback light theme, got %q", cfgTheme.Theme)
+	}
 }
 
 func TestTrimVideoRemoveFragmentOperations(t *testing.T) {
